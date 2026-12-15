@@ -1,0 +1,41 @@
+# CJASOS Security
+
+A standalone family, household and farm safety platform. This repository is independent of Slip Vault.
+
+## Product scope
+
+- Family and business workspaces with invitations and per-member consent.
+- Manual SOS, incident countdown and escalation state machine.
+- Explicitly armed Home / Farm Guard Mode.
+- On-device distress acoustics and enrolled-speaker allowlist matching.
+- Short in-memory pre-trigger audio buffer (12 seconds); no continuous raw-audio upload.
+- SOS-triggered audio/video evidence capture, encrypted local storage and resumable object-storage upload.
+- Push/SMS notifications to trusted circles and configured armed-response providers.
+- One-tap emergency calling: South Africa 10111 (police), 10177 (ambulance), 112 (mobile emergency).
+- Device registration, geofences, audit logs, rate limiting and one-time 401 refresh retry.
+
+## Safety and privacy rules
+
+1. Guard Mode is off by default and only listens after an explicit user action.
+2. Display a persistent armed indicator and provide an immediate disarm control.
+3. Request microphone/camera/location permissions with clear explanations.
+4. Voiceprints are enrolled and compared on-device; do not upload raw enrollment samples.
+5. Unknown voice alone is not proof of an attack. Use corroborating distress/intrusion signals and a short 5–8 second local confirmation window, unless distress persists or the user confirms immediately.
+6. Do not claim police/ambulance dispatch unless a supported, verified integration exists. Default to configured security-control-room webhook plus visible dial actions.
+7. Evidence is private to authorized incident/workspace members, encrypted in transit and at rest, hash-verified and subject to retention/deletion controls.
+
+## Repository layout
+
+- `backend/`: TypeScript API, incident state transitions, notification and evidence services.
+- `database/`: PostgreSQL/PostGIS migrations.
+- `android/`: Android/Kotlin client.
+- `ios/`: iOS/Swift client.
+- `docs/`: architecture, API and operational runbooks.
+
+## Current state
+
+This is the initial project foundation. Production deployment still requires provisioned secrets, database, object storage, push credentials, security-provider endpoint, mobile signing identities, device testing and independent security/privacy review. Never use this project for live emergency reliance until those checks pass.
+
+## Development
+
+See `backend/README.md` and `database/README.md`.
