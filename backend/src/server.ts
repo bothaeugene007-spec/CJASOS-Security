@@ -119,6 +119,38 @@ app.post("/v1/workspaces", auth, async (req: AuthedRequest,res,next) => {
     await client.query("COMMIT"); res.status(201).json({ workspace:w.rows[0] });
   } catch(e) { await client.query("ROLLBACK"); next(e); } finally { client.release(); }
 });
+
+app.post("/v1/devices/tokens", auth, async (req: AuthedRequest,res,next) => {
+  const parsed = z.object({ platform:z.enum(["android","ios"]),provider:z.enum(["fcm","apns"]),token:z.string().min(20).max(4096) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error:"invalid_device_token" });
+  if ((parsed.data.platform === "android" && parsed.data.provider !== "fcm") || (parsed.data.platform === "ios" && parsed.data.provider !== "apns")) {
+    return res.status(400).json({ error:"platform_provider_mismatch" });
+  }
+  try {
+    const result = await pool.query(
+      "INSERT INTO user_device_tokens(user_id,platform,provider,token,is_active,last_seen_at) VALUES($1,$2,$3,$4,TRUE,now()) ON CONFLICT(token) DO UPDATE SET user_id=EXCLUDED.user_id,platform=EXCLUDED.platform,provider=EXCLUDED.provider,is_active=TRUE,last_seen_at=now() RETURNING id,platform,provider,is_active",
+      [req.userId,parsed.data.platform,parsed.data.provider,parsed.data.token]
+    );
+    res.status(201).json({ device:result.rows[0] });
+  } catch(e) { next(e); }
+});
+app.delete("/v1/devices/tokens", auth, async (req: AuthedRequest,res,next) => {
+  const parsed = z.object({ token:z.string().min(20).max(4096) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error:"invalid_device_token" });
+  try {
+    await pool.query("UPDATE user_device_tokens SET is_active=FALSE WHERE user_id=$1 AND token=$2",[req.userId,parsed.data.token]);
+    res.status(204).end();
+  } catch(e) { next(e); }
+});
+app.get("/v1/workspaces/:workspaceId/incidents", auth, requireMember, async (req: AuthedRequest,res,next) => {
+  try {
+    const result = await pool.query(
+      "SELECT id,trigger_type,state,escalation_tier,opened_at,updated_at,resolved_at,ST_Y(latest_location::geometry) AS latitude,ST_X(latest_location::geometry) AS longitude FROM safety_incidents WHERE workspace_id=$1 ORDER BY opened_at DESC LIMIT 100",
+      [req.params.workspaceId]
+    );
+    res.json({ incidents:result.rows });
+  } catch(e) { next(e); }
+});
 app.post("/v1/workspaces/:workspaceId/incidents/auto-voice-trigger", auth, requireMember, async (req: AuthedRequest,res,next) => {
   const parsed = z.object({ reason:z.enum(["distress_voice","unknown_voice"]), confidence:z.number().min(0).max(1), lat:z.number().min(-90).max(90).optional(), lon:z.number().min(-180).max(180).optional(), corroborating_signals:z.array(z.string().max(64)).max(10).default([]), immediate_dispatch:z.boolean().default(false) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error:"invalid_trigger_payload" });
