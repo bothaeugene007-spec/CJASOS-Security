@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -61,7 +62,10 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Save SOS pre-trigger audio snapshot") }
                         Text("This prototype currently saves the local audio snapshot only; it does not yet notify contacts or emergency services.")
-                        Text("South Africa emergency numbers: Police 10111 • Ambulance 10177 • Mobile emergency 112")
+                        Text("South Africa emergency contacts", style = MaterialTheme.typography.titleMedium)
+                        OutlinedButton(onClick = { openDialer("10111") }, modifier = Modifier.fillMaxWidth()) { Text("Call police — 10111") }
+                        OutlinedButton(onClick = { openDialer("10177") }, modifier = Modifier.fillMaxWidth()) { Text("Call ambulance — 10177") }
+                        OutlinedButton(onClick = { openDialer("112") }, modifier = Modifier.fillMaxWidth()) { Text("Mobile emergency — 112") }
                     }
                 }
             }
@@ -81,6 +85,10 @@ class MainActivity : ComponentActivity() {
             onArmed = onSuccess
             permissionLauncher.launch(permissions.toTypedArray())
         }
+    }
+
+    private fun openDialer(number: String) {
+        startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")))
     }
 
     private fun startGuardService() {
