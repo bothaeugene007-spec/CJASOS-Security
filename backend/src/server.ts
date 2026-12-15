@@ -80,7 +80,7 @@ app.post("/v1/auth/login", async (req, res, next) => {
     const raw = randomBytes(48).toString("base64url");
     const familyId = randomBytes(16).toString("hex");
     const days = Number(process.env.REFRESH_TOKEN_TTL_DAYS || 30);
-    await pool.query("INSERT INTO refresh_tokens(family_id,user_id,token_hash,expires_at) VALUES($1,$2,$3,now()+($4||' days')::interval)", [familyId,user.id,hash(raw),days]);
+    await pool.query("INSERT INTO refresh_tokens(family_id,user_id,token_hash,expires_at) VALUES($1,$2,$3,now()+make_interval(days => $4::int))", [familyId,user.id,hash(raw),days]);
     res.json({ user: { id:user.id,email:user.email,display_name:user.display_name }, access_token: issueAccess(user.id), refresh_token: raw, token_type:"Bearer" });
   } catch (e) { next(e); }
 });
@@ -98,7 +98,7 @@ app.post("/v1/auth/refresh", async (req, res, next) => {
       return res.status(401).json({ error:"session_expired_or_revoked" });
     }
     const nextRaw = randomBytes(48).toString("base64url");
-    const inserted = await client.query("INSERT INTO refresh_tokens(family_id,user_id,token_hash,expires_at) VALUES($1,$2,$3,now()+($4||' days')::interval) RETURNING id", [row.family_id,row.user_id,hash(nextRaw),Number(process.env.REFRESH_TOKEN_TTL_DAYS || 30)]);
+    const inserted = await client.query("INSERT INTO refresh_tokens(family_id,user_id,token_hash,expires_at) VALUES($1,$2,$3,now()+make_interval(days => $4::int)) RETURNING id", [row.family_id,row.user_id,hash(nextRaw),Number(process.env.REFRESH_TOKEN_TTL_DAYS || 30)]);
     await client.query("UPDATE refresh_tokens SET used_at=now(),replaced_by_id=$2 WHERE id=$1", [row.id,inserted.rows[0].id]);
     await client.query("COMMIT");
     res.json({ access_token:issueAccess(row.user_id),refresh_token:nextRaw,token_type:"Bearer" });
