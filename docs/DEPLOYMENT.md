@@ -34,6 +34,8 @@ The compose stack applies both SQL migrations to a new database and starts the A
 - Configure APNs for iOS, SMS fallback, and verified private security-provider delivery.
 - Add monitoring, backups, restore drills, audit review and data-retention/deletion jobs.
 - Complete penetration testing, privacy/legal review and physical-device testing.
-- Complete the native Android/iOS authenticated onboarding, permission, camera/video and evidence-upload flows.
+- Supply the deployed HTTPS API base URL in the Android sign-in screen. Android email/password registration and login now store session tokens encrypted with Android Keystore and register the FCM device token after sign-in.
+- Complete the remaining mobile workspace/invitation UI, full permission explanations, camera/video capture and evidence-upload flows; finish the iOS native app shell.
+- Test sign-in and real push delivery on a physical Android phone. A successful APK build or backend integration test does not prove a phone received an FCM alert.
 
 **Not production-ready:** Do not rely on this deployment for real emergency response until all release gates in `ARCHITECTURE.md` have passed.
