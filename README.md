@@ -38,4 +38,11 @@ This is the initial project foundation. Production deployment still requires pro
 
 ## Development
 
-See `backend/README.md` and `database/README.md`.
+See `backend/README.md`, `database/README.md` and `docs/DEPLOYMENT.md`. A Docker Compose setup is included for a local API/database smoke test.
+
+## Build status (15 Dec 2026)
+
+- Backend TypeScript build: passing in GitHub Actions.
+- Android app: initial native project and Guard Mode audio-buffer prototype committed; debug APK build is being checked in GitHub Actions.
+- iOS: Swift core ring buffer package and unit tests committed; native app shell and signed build are not yet complete.
+- Firebase, push delivery, SMS delivery, object-storage uploads, voice/distress ML models and armed-response dispatch: not connected.
