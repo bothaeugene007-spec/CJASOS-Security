@@ -1,5 +1,7 @@
 package za.co.cjasos.security.auth
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.BufferedReader
@@ -26,10 +28,10 @@ class AuthorizedRequestExecutor(private val tokens: AccessTokenProvider) {
         method: String,
         url: String,
         jsonBody: String? = null
-    ): ApiResponse {
+    ): ApiResponse = withContext(Dispatchers.IO) {
         val firstToken = tokens.getValidAccessToken()
         val first = sendOnce(method, url, jsonBody, firstToken)
-        if (first.statusCode != 401) return first
+        if (first.statusCode != 401) return@withContext first
 
         val freshToken = refreshMutex.withLock {
             // Another request may already have refreshed while this request waited.
@@ -37,7 +39,7 @@ class AuthorizedRequestExecutor(private val tokens: AccessTokenProvider) {
             if (current != firstToken) current
             else tokens.forceRefreshOnUnauthorized()
         }
-        return sendOnce(method, url, jsonBody, freshToken)
+        sendOnce(method, url, jsonBody, freshToken)
     }
 
     private fun sendOnce(method: String, url: String, body: String?, bearer: String): ApiResponse {
