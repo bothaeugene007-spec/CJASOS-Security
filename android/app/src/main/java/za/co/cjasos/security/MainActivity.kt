@@ -62,6 +62,8 @@ class MainActivity : ComponentActivity() {
                 var signedIn by remember { mutableStateOf(auth.hasSession()) }
                 var authBusy by remember { mutableStateOf(false) }
                 var authMessage by remember { mutableStateOf("") }
+                var workspaceName by remember { mutableStateOf("My Family") }
+                var workspaceId by remember { mutableStateOf(auth.workspaceId()) }
                 var armed by remember { mutableStateOf(false) }
 
                 Surface(modifier = Modifier.fillMaxSize()) {
@@ -84,6 +86,7 @@ class MainActivity : ComponentActivity() {
                                             scope.launch {
                                                 runCatching { auth.logout(apiUrl) }
                                                 signedIn = false
+                                                workspaceId = null
                                                 authBusy = false
                                                 authMessage = "Signed out."
                                             }
@@ -137,6 +140,7 @@ class MainActivity : ComponentActivity() {
                                                         else auth.login(normalizedUrl, email, password)
                                                     }.onSuccess {
                                                         signedIn = true
+                                                        workspaceId = auth.workspaceId()
                                                         authMessage = "Signed in. Registering this device for push alerts…"
                                                         FirebaseMessaging.getInstance().token
                                                             .addOnSuccessListener { token ->
@@ -164,6 +168,34 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 }
+                                if (signedIn && workspaceId == null) {
+                                    OutlinedTextField(
+                                        value = workspaceName,
+                                        onValueChange = { workspaceName = it },
+                                        label = { Text("Family workspace name") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Button(
+                                        enabled = !authBusy && workspaceName.isNotBlank(),
+                                        onClick = {
+                                            authBusy = true
+                                            scope.launch {
+                                                runCatching { auth.createFamilyWorkspace(workspaceName) }
+                                                    .onSuccess {
+                                                        workspaceId = it
+                                                        authMessage = "Family workspace created and connected."
+                                                    }
+                                                    .onFailure {
+                                                        authMessage = it.message ?: "Could not create workspace."
+                                                    }
+                                                authBusy = false
+                                            }
+                                        }
+                                    ) { Text(if (authBusy) "Please wait…" else "Create family workspace") }
+                                } else if (signedIn && workspaceId != null) {
+                                    Text("Family workspace connected.")
+                                }
                                 if (authMessage.isNotBlank()) Text(authMessage, style = MaterialTheme.typography.bodySmall)
                                 Text(
                                     "Use the HTTPS API address supplied by the CJASOS deployment administrator. Do not enter passwords or service-account keys anywhere except this sign-in screen.",
@@ -177,9 +209,19 @@ class MainActivity : ComponentActivity() {
                                 Text("Guard Mode", style = MaterialTheme.typography.titleLarge)
                                 Text(if (armed) "Armed — microphone foreground service active" else "Disarmed")
                                 Button(onClick = {
-                                    if (!armed) requestGuardPermission { armed = true } else {
+                                    if (!armed) requestGuardPermission {
+                                        armed = true
+                                        if (signedIn && workspaceId != null) scope.launch {
+                                            runCatching { auth.setGuardMode(true) }
+                                                .onFailure { authMessage = "Guard Mode is armed on this phone, but server sync failed." }
+                                        }
+                                    } else {
                                         stopService(Intent(this@MainActivity, GuardModeService::class.java))
                                         armed = false
+                                        if (signedIn && workspaceId != null) scope.launch {
+                                            runCatching { auth.setGuardMode(false) }
+                                                .onFailure { authMessage = "Guard Mode is off on this phone, but server sync failed." }
+                                        }
                                     }
                                 }) { Text(if (armed) "Disarm Guard Mode" else "Arm Guard Mode") }
                                 Text("Guard Mode only listens after you explicitly arm it. A persistent system notification remains visible while armed.")
@@ -187,10 +229,19 @@ class MainActivity : ComponentActivity() {
                         }
                         Button(
                             enabled = armed,
-                            onClick = { startService(Intent(this@MainActivity, GuardModeService::class.java).setAction(GuardModeService.ACTION_SOS)) },
+                            onClick = {
+                                startService(Intent(this@MainActivity, GuardModeService::class.java).setAction(GuardModeService.ACTION_SOS))
+                                if (signedIn && workspaceId != null) scope.launch {
+                                    runCatching { auth.sendManualSos("Manual SOS from CJASOS Android app") }
+                                        .onSuccess { authMessage = "SOS incident recorded by the server. Push delivery still depends on the live notification worker." }
+                                        .onFailure { authMessage = "Local SOS snapshot saved, but server alert failed: " + (it.message ?: "connection error") }
+                                } else {
+                                    authMessage = "Local SOS snapshot saved. Sign in and create a family workspace to send a server alert."
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text("Save SOS pre-trigger audio snapshot") }
-                        Text("This prototype currently saves the local audio snapshot only; it does not yet notify contacts or emergency services.")
+                        ) { Text("Send SOS + save pre-trigger audio") }
+                        Text("With a signed-in account and family workspace, SOS creates a server incident and queues trusted-circle alerts. Actual delivery requires the live notification worker and Firebase credentials.")
                         Text("South Africa emergency contacts", style = MaterialTheme.typography.titleMedium)
                         OutlinedButton(onClick = { openDialer("10111") }, modifier = Modifier.fillMaxWidth()) { Text("Call police — 10111") }
                         OutlinedButton(onClick = { openDialer("10177") }, modifier = Modifier.fillMaxWidth()) { Text("Call ambulance — 10177") }
