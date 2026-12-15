@@ -107,6 +107,8 @@ class MainActivity : ComponentActivity() {
                                             scope.launch {
                                                 runCatching { auth.logout(apiUrl) }
                                                 signedIn = false
+                                                if (armed) stopService(Intent(this@MainActivity, GuardModeService::class.java))
+                                                armed = false
                                                 workspaceId = null
                                                 authBusy = false
                                                 authMessage = "Signed out."
