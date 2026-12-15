@@ -43,6 +43,6 @@ See `backend/README.md`, `database/README.md`, `docs/API.md` and `docs/DEPLOYMEN
 ## Build status (15 Dec 2026)
 
 - Backend TypeScript build: passing in GitHub Actions.
-- Android app: initial native project and Guard Mode audio-buffer prototype committed; debug APK build is being checked in GitHub Actions.
-- iOS: Swift core ring buffer package and unit tests committed; native app shell and signed build are not yet complete.
+- Android app: native project builds successfully in GitHub Actions; current debug APK includes explicit Guard Mode, a 12-second in-memory PCM buffer, pre-trigger WAV snapshot, post-trigger M4A audio capture and South African emergency dialer shortcuts.
+- iOS: Swift core ring buffer package and XCTest suite committed; native app shell and signed build are not yet complete.
 - Firebase, push delivery, SMS delivery, object-storage uploads, voice/distress ML models and armed-response dispatch: not connected.
