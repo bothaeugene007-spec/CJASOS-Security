@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { Pool } from "pg";
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: true } : undefined });
@@ -11,12 +11,12 @@ type OutboxRow = { id:string; workspace_id:string; incident_id:string; event_typ
 async function deliverWebhook(row: OutboxRow): Promise<void> {
   const providers = await pool.query(
     "SELECT provider_name,webhook_url,signing_secret_ref FROM dispatch_provider_config WHERE workspace_id=$1 AND enabled=TRUE",
-    [row.workspace_id]
+    [claimed.workspace_id]
   );
   if (!providers.rowCount) throw new Error("No enabled, verified security provider is configured for this workspace.");
   const incident = await pool.query(
     "SELECT id,trigger_type,state,escalation_tier,opened_at,ST_Y(latest_location::geometry) AS latitude,ST_X(latest_location::geometry) AS longitude FROM safety_incidents WHERE id=$1",
-    [row.incident_id]
+    [claimed.incident_id]
   );
   const evidence = await pool.query(
     "SELECT media_kind,storage_uri,sha256_hex,duration_sec FROM incident_evidence_recordings WHERE incident_id=$1 AND completed_at IS NOT NULL ORDER BY created_at DESC",
@@ -27,7 +27,7 @@ async function deliverWebhook(row: OutboxRow): Promise<void> {
     const secret = process.env[provider.signing_secret_ref];
     if (!secret || secret.length < 32) throw new Error(`Missing or weak webhook signing secret: ${provider.signing_secret_ref}`);
     const body = JSON.stringify({
-      event_id: row.id,
+      event_id: claimed.id,
       event_type: "cjasos.incident.dispatch_requested",
       workspace_id: row.workspace_id,
       incident: incident.rows[0],
@@ -70,17 +70,19 @@ async function processOne(): Promise<boolean> {
   finally { client.release(); }
 
   if (!row) return false;
+  const claimed = row;
   try {
-    if (row.event_type === "external_dispatch_webhook") {
-      await deliverWebhook(row);
+    if (claimed.event_type === "external_dispatch_webhook") {
+      await deliverWebhook(claimed);
     } else {
       // Circle alerts are sent through FCM when service credentials are configured.
       const serviceAccountRaw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
       if (!serviceAccountRaw) throw new Error("FCM is not configured: set FIREBASE_SERVICE_ACCOUNT_JSON before enabling push delivery.");
-      const admin = await import("firebase-admin");
-      if (!admin.getApps().length) {
+      const imported = await import("firebase-admin");
+      const admin = imported.default;
+      if (!admin.apps.length) {
         const credentials = JSON.parse(serviceAccountRaw);
-        admin.initializeApp({credential:admin.cert(credentials)});
+        admin.initializeApp({credential:admin.credential.cert(credentials)});
       }
       const members = await pool.query(
         "SELECT DISTINCT t.token FROM workspace_members m JOIN user_device_tokens t ON t.user_id=m.user_id AND t.is_active=TRUE WHERE m.workspace_id=$1 AND m.sos_alerts_enabled=TRUE",
@@ -89,7 +91,7 @@ async function processOne(): Promise<boolean> {
       const incident = await pool.query("SELECT id,trigger_type,state FROM safety_incidents WHERE id=$1",[row.incident_id]);
       const tokens = members.rows.map((r:any)=>r.token as string);
       if (tokens.length) {
-        const result = await admin.getMessaging().sendEachForMulticast({
+        const result = await admin.messaging().sendEachForMulticast({
           tokens,
           notification:{title:"CJASOS safety alert",body:`Safety incident: ${incident.rows[0]?.trigger_type || "SOS"}`},
           data:{incident_id:row.incident_id,workspace_id:row.workspace_id,state:incident.rows[0]?.state || "unknown"}
@@ -110,7 +112,7 @@ async function processOne(): Promise<boolean> {
     await pool.query("UPDATE dispatch_outbox SET status='sent',sent_at=now() WHERE id=$1",[row.id]);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown dispatch error";
-    const nextAttempt = Math.min(3600,Math.pow(2,Math.min(row.attempts+1,10))*5);
+    const nextAttempt = Math.min(3600,Math.pow(2,Math.min(claimed.attempts+1,10))*5);
     await pool.query(
       "UPDATE dispatch_outbox SET status=$2,next_attempt_at=now()+make_interval(secs=>$3::int) WHERE id=$1",
       [row.id,row.attempts+1>=maxAttempts?"failed":"pending",nextAttempt]
