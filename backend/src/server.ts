@@ -138,6 +138,47 @@ app.post("/v1/workspaces/:workspaceId/incidents/auto-voice-trigger", auth, requi
     res.status(202).json({ incident_id:incidentId,state:dispatch ? "dispatch_requested" : "active_sos",external_dispatch_queued:false,note:"Circle notification queued. Security-provider dispatch is not enabled until a verified provider is configured." });
   } catch(e) { await client.query("ROLLBACK"); next(e); } finally { client.release(); }
 });
+
+app.post("/v1/workspaces/:workspaceId/incidents/:incidentId/confirm", auth, requireMember, async (req: AuthedRequest,res,next) => {
+  try {
+    const updated = await pool.query(
+      "UPDATE safety_incidents SET state='dispatch_requested',escalation_tier=2,updated_at=now() WHERE id=$1 AND workspace_id=$2 AND state IN ('countdown','active_sos') RETURNING id,state",
+      [req.params.incidentId,req.params.workspaceId]
+    );
+    if (!updated.rowCount) return res.status(404).json({ error:"incident_not_found_or_not_confirmable" });
+    await pool.query("INSERT INTO dispatch_outbox(workspace_id,incident_id,event_type,payload) VALUES($1,$2,'circle_notify',$3)",[req.params.workspaceId,req.params.incidentId,{event:"user_confirmed_threat",confirmed_by:req.userId}]);
+    res.json({ incident:updated.rows[0],external_dispatch_queued:false,note:"Threat confirmed. Trusted-circle notification queued; security-provider dispatch still requires a verified configured integration." });
+  } catch(e) { next(e); }
+});
+app.post("/v1/workspaces/:workspaceId/incidents/:incidentId/cancel", auth, requireMember, async (req: AuthedRequest,res,next) => {
+  try {
+    const updated = await pool.query(
+      "UPDATE safety_incidents SET state='cancelled',updated_at=now() WHERE id=$1 AND workspace_id=$2 AND state IN ('countdown','active_sos') RETURNING id,state",
+      [req.params.incidentId,req.params.workspaceId]
+    );
+    if (!updated.rowCount) return res.status(404).json({ error:"incident_not_found_or_not_cancellable" });
+    res.json({ incident:updated.rows[0] });
+  } catch(e) { next(e); }
+});
+app.post("/v1/workspaces/:workspaceId/incidents/:incidentId/evidence", auth, requireMember, async (req: AuthedRequest,res,next) => {
+  const parsed = z.object({
+    media_kind:z.enum(["audio","video"]),
+    capture_trigger:z.enum(["distress_voice","unknown_voice","manual_sos","countdown_expired"]),
+    storage_uri:z.string().min(8).max(2048).regex(/^(s3|gs):\/\//),
+    sha256_hex:z.string().regex(/^[a-fA-F0-9]{64}$/),
+    duration_sec:z.number().int().positive().max(86400)
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error:"invalid_evidence_metadata" });
+  try {
+    const incident = await pool.query("SELECT id FROM safety_incidents WHERE id=$1 AND workspace_id=$2",[req.params.incidentId,req.params.workspaceId]);
+    if (!incident.rowCount) return res.status(404).json({ error:"incident_not_found" });
+    const inserted = await pool.query(
+      "INSERT INTO incident_evidence_recordings(incident_id,workspace_id,recorded_by_user,media_kind,capture_trigger,storage_uri,sha256_hex,duration_sec,is_uploading,completed_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,FALSE,now()) RETURNING id,media_kind,storage_uri,sha256_hex,duration_sec,completed_at",
+      [req.params.incidentId,req.params.workspaceId,req.userId,parsed.data.media_kind,parsed.data.capture_trigger,parsed.data.storage_uri,parsed.data.sha256_hex,parsed.data.duration_sec]
+    );
+    res.status(201).json({ evidence:inserted.rows[0] });
+  } catch(e) { next(e); }
+});
 app.use((err: unknown,_req:Request,res:Response,_next:NextFunction) => {
   const message = err instanceof z.ZodError ? "invalid_request" : "internal_error";
   const status = err instanceof z.ZodError ? 400 : 500;
