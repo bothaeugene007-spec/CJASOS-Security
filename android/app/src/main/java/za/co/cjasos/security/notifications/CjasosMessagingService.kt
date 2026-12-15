@@ -12,13 +12,14 @@ import za.co.cjasos.security.MainActivity
 
 /**
  * Receives Firebase Cloud Messaging alerts.
- * The backend must send high-priority, user-authorized incident notifications.
+ * Notifications are displayed locally; authenticated token registration is
+ * performed by DeviceTokenRegistrar after the user signs in.
  */
 class CjasosMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        // TODO: POST token to the authenticated device-registration API.
-        // Never log or persist this token in plaintext.
+        DeviceTokenRegistrar.saveToken(applicationContext, token)
+        // A fresh token is retained until the signed-in app session registers it.
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
