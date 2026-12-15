@@ -11,12 +11,12 @@ type OutboxRow = { id:string; workspace_id:string; incident_id:string; event_typ
 async function deliverWebhook(row: OutboxRow): Promise<void> {
   const providers = await pool.query(
     "SELECT provider_name,webhook_url,signing_secret_ref FROM dispatch_provider_config WHERE workspace_id=$1 AND enabled=TRUE",
-    [claimed.workspace_id]
+    [row.workspace_id]
   );
   if (!providers.rowCount) throw new Error("No enabled, verified security provider is configured for this workspace.");
   const incident = await pool.query(
     "SELECT id,trigger_type,state,escalation_tier,opened_at,ST_Y(latest_location::geometry) AS latitude,ST_X(latest_location::geometry) AS longitude FROM safety_incidents WHERE id=$1",
-    [claimed.incident_id]
+    [row.incident_id]
   );
   const evidence = await pool.query(
     "SELECT media_kind,storage_uri,sha256_hex,duration_sec FROM incident_evidence_recordings WHERE incident_id=$1 AND completed_at IS NOT NULL ORDER BY created_at DESC",
@@ -27,7 +27,7 @@ async function deliverWebhook(row: OutboxRow): Promise<void> {
     const secret = process.env[provider.signing_secret_ref];
     if (!secret || secret.length < 32) throw new Error(`Missing or weak webhook signing secret: ${provider.signing_secret_ref}`);
     const body = JSON.stringify({
-      event_id: claimed.id,
+      event_id: row.id,
       event_type: "cjasos.incident.dispatch_requested",
       workspace_id: row.workspace_id,
       incident: incident.rows[0],
