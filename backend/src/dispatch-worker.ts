@@ -23,6 +23,10 @@ async function deliverWebhook(row: OutboxRow): Promise<void> {
     [row.incident_id]
   );
   for (const provider of providers.rows) {
+    const target = new URL(provider.webhook_url);
+    if (target.protocol !== "https:" || target.username || target.password || target.hostname === "localhost" || target.hostname.endsWith(".local")) {
+      throw new Error("Security provider webhook must use a public HTTPS URL without embedded credentials.");
+    }
     // Secret references are environment variable names, never secret values stored in the DB.
     const secret = process.env[provider.signing_secret_ref];
     if (!secret || secret.length < 32) throw new Error(`Missing or weak webhook signing secret: ${provider.signing_secret_ref}`);
@@ -60,7 +64,8 @@ async function processOne(): Promise<boolean> {
   try {
     await client.query("BEGIN");
     const selected = await client.query(
-      "SELECT id,workspace_id,incident_id,event_type,payload,attempts FROM dispatch_outbox WHERE status IN ('pending','failed') AND next_attempt_at<=now() ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1"
+      "SELECT id,workspace_id,incident_id,event_type,payload,attempts FROM dispatch_outbox WHERE status IN ('pending','failed') AND attempts < $1 AND next_attempt_at<=now() ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1"
+      , [maxAttempts]
     );
     if (!selected.rowCount) { await client.query("COMMIT"); return false; }
     const selectedRow = selected.rows[0] as OutboxRow;
