@@ -2,49 +2,56 @@
 
 A standalone family, household and farm safety platform. This repository is independent of Slip Vault.
 
-## Product scope
+## Implemented foundation
 
-- Family and business workspaces with invitations and per-member consent.
-- Manual SOS, incident countdown and escalation state machine.
-- Explicitly armed Home / Farm Guard Mode.
-- On-device distress acoustics and enrolled-speaker allowlist matching.
-- Short in-memory pre-trigger audio buffer (12 seconds); no continuous raw-audio upload.
-- SOS-triggered audio/video evidence capture, encrypted local storage and resumable object-storage upload.
-- Push/SMS notifications to trusted circles and configured armed-response providers.
-- One-tap emergency calling: South Africa 10111 (police), 10177 (ambulance), 112 (mobile emergency).
-- Device registration, geofences, audit logs, rate limiting and one-time 401 refresh retry.
+- PostgreSQL/PostGIS backend with family/business/farm workspaces and member roles.
+- Email/password registration and login, scrypt password hashes, JWT access tokens and rotating refresh tokens.
+- One-time, seven-day workspace invitations; invite acceptance is restricted to the invited email address.
+- Per-member consent settings for live-location sharing and SOS alerts.
+- Manual SOS incident creation and a durable dispatch outbox.
+- Android app with account registration/sign-in, encrypted session tokens using Android Keystore, family workspace creation, invitation creation/acceptance, consent controls, and authenticated API calls.
+- Android Guard Mode is explicitly armed by the user, runs a foreground microphone service with a persistent notification, and keeps a 12-second PCM ring buffer in memory.
+- Manual SOS saves the pre-trigger buffer as a local WAV snapshot and submits an authenticated SOS incident when the user is signed in and has a workspace.
+- Android FCM token registration, message receiver and backend dispatch-worker integration.
+- South African user-initiated emergency dialer shortcuts: 10111 (police), 10177 (ambulance), 112 (mobile emergency).
+- PostgreSQL integration tests and Android ring-buffer unit tests run in GitHub Actions.
+
+## Not yet implemented or verified
+
+- Automated distress-acoustic detection and enrolled-speaker recognition models.
+- Automatic geofence detection and continuous/live location updates.
+- Post-trigger audio/video capture and camera evidence workflow.
+- Secure object-storage upload/download, resumable transfer and evidence review UI. The API currently accepts evidence metadata for objects uploaded elsewhere.
+- SMS fallback and APNs delivery.
+- Production backend hosting, Firebase Admin service credentials, real phone-to-phone push verification and security-provider webhook configuration.
+- Full iOS app shell, Keychain/auth integration and signed iOS distribution build.
+- Production hardening, independent penetration testing, privacy/legal review, backup/restore drills and retention/deletion automation.
 
 ## Safety and privacy rules
 
 1. Guard Mode is off by default and only listens after an explicit user action.
-2. Display a persistent armed indicator and provide an immediate disarm control.
-3. Request microphone/camera/location permissions with clear explanations.
-4. Voiceprints are enrolled and compared on-device; do not upload raw enrollment samples.
-5. Unknown voice alone is not proof of an attack. Use corroborating distress/intrusion signals and a short 5–8 second local confirmation window, unless distress persists or the user confirms immediately.
-6. Do not claim police/ambulance dispatch unless a supported, verified integration exists. Default to configured security-control-room webhook plus visible dial actions.
-7. Evidence is private to authorized incident/workspace members, encrypted in transit and at rest, hash-verified and subject to retention/deletion controls.
+2. A persistent armed indicator remains visible while the Android microphone foreground service is active.
+3. Microphone permission is requested before arming. Camera and location permissions are declared but their product flows are not yet implemented.
+4. Unknown voice alone must never trigger external dispatch. The backend safety gate requires corroborating signals or a qualifying distress confirmation.
+5. No police or ambulance API dispatch is implemented. Emergency calls are user-initiated through the phone dialer.
+6. Do not rely on this prototype for emergency protection. Live emergency use requires end-to-end device testing, verified alert delivery, provider validation and independent security review.
 
 ## Repository layout
 
-- `backend/`: TypeScript API, incident state transitions, notification and evidence services.
+- `backend/`: TypeScript API and dispatch worker.
 - `database/`: PostgreSQL/PostGIS migrations.
 - `android/`: Android/Kotlin client.
-- `ios/`: iOS/Swift client.
+- `ios/`: Swift ring-buffer core and tests; native app is not complete.
 - `docs/`: architecture, API and operational runbooks.
-
-## Current state
-
-This is the initial project foundation. Production deployment still requires provisioned secrets, database, object storage, push credentials, security-provider endpoint, mobile signing identities, device testing and independent security/privacy review. Never use this project for live emergency reliance until those checks pass.
 
 ## Development
 
-See `backend/README.md`, `database/README.md`, `docs/API.md` and `docs/DEPLOYMENT.md`. A Docker Compose setup is included for a local API/database smoke test.
+See `backend/README.md`, `database/README.md`, `docs/API.md` and `docs/DEPLOYMENT.md`. Docker Compose starts PostgreSQL/PostGIS, the API and dispatch worker for local testing.
 
 ## Build status (15 Dec 2026)
 
-- Backend TypeScript build: passing in GitHub Actions.
-- Android app: native project builds successfully in GitHub Actions with unit tests. The debug APK includes explicit Guard Mode, a 12-second in-memory PCM buffer, pre-trigger WAV snapshot, post-trigger M4A audio capture, South African emergency dialer shortcuts, email/password registration and sign-in, Android Keystore-encrypted access/refresh-token storage, family workspace creation, server-synced Guard Mode, manual SOS API submission, and FCM token registration after sign-in. The API URL must be supplied by the deployment operator.
-- iOS: Swift core ring buffer package and XCTest suite committed; native app shell and signed build are not yet complete.
-- Firebase Android client configuration and FCM message receiver are included. Live push delivery is not verified: the deployed API, Firebase Admin service-account secret, registered device, and physical-phone notification test are still required.
-- Backend CI now runs PostgreSQL/PostGIS integration tests covering registration, login, duplicate-account rejection, workspace creation, Guard Mode settings, FCM token registration, workspace invites and access control, consent, manual SOS, unknown-voice dispatch safety, and refresh-token replay protection.
-- SMS delivery, object-storage uploads, voice/distress ML models, provider dispatch, production hosting, and iOS app shell remain incomplete.
+- Backend TypeScript compilation and PostgreSQL/PostGIS API integration tests: passing in GitHub Actions.
+- Android debug build and AudioRingBuffer unit tests: passing in GitHub Actions. The APK contains the implemented Android foundation listed above; it is not a production-signed release.
+- Firebase Android client configuration matches project `cjasos-security` and package `za.co.cjasos.security`. Live FCM delivery is not verified until a production API is hosted, Firebase Admin credentials are configured privately, and alerts are tested on physical devices.
+- Database TLS is configurable with `DATABASE_SSL`; Docker Compose explicitly uses non-TLS for its private internal database network. Enable TLS and certificate verification for managed database endpoints as required by the provider.
+- No production deployment, live emergency response, evidence upload service or iOS app build is claimed complete.
