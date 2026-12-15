@@ -50,7 +50,7 @@ See `backend/README.md`, `database/README.md`, `docs/API.md` and `docs/DEPLOYMEN
 
 ## Build status (15 Dec 2026)
 
-- Backend TypeScript compilation and PostgreSQL/PostGIS API integration tests: passing in GitHub Actions.
+- Backend TypeScript compilation, PostgreSQL/PostGIS API integration tests, and full Docker Compose API/worker/database startup health check: passing in GitHub Actions.
 - Android debug build and AudioRingBuffer unit tests: passing in GitHub Actions. The APK contains the implemented Android foundation listed above; it is not a production-signed release.
 - Firebase Android client configuration matches project `cjasos-security` and package `za.co.cjasos.security`. Live FCM delivery is not verified until a production API is hosted, Firebase Admin credentials are configured privately, and alerts are tested on physical devices.
 - Database TLS is configurable with `DATABASE_SSL`; Docker Compose explicitly uses non-TLS for its private internal database network. Enable TLS and certificate verification for managed database endpoints as required by the provider.
