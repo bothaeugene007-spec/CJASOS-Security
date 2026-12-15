@@ -38,7 +38,7 @@ This is the initial project foundation. Production deployment still requires pro
 
 ## Development
 
-See `backend/README.md`, `database/README.md` and `docs/DEPLOYMENT.md`. A Docker Compose setup is included for a local API/database smoke test.
+See `backend/README.md`, `database/README.md`, `docs/API.md` and `docs/DEPLOYMENT.md`. A Docker Compose setup is included for a local API/database smoke test.
 
 ## Build status (15 Dec 2026)
 
