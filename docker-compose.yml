@@ -8,6 +8,7 @@ services:
     volumes:
       - cjasos_pgdata:/var/lib/postgresql/data
       - ./database/001_initial_safety_schema.sql:/docker-entrypoint-initdb.d/001_initial_safety_schema.sql:ro
+      - ./database/002_guard_and_dispatch_audit.sql:/docker-entrypoint-initdb.d/002_guard_and_dispatch_audit.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U cjasos -d cjasos"]
       interval: 5s
@@ -29,6 +30,22 @@ services:
       CORS_ORIGIN: ${CORS_ORIGIN:-}
     ports:
       - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  dispatch-worker:
+    build:
+      context: ./backend
+    command: ["npm", "run", "worker"]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://cjasos:${POSTGRES_PASSWORD}@db:5432/cjasos
+      DISPATCH_POLL_MS: 3000
+      DISPATCH_MAX_ATTEMPTS: 8
+      FIREBASE_SERVICE_ACCOUNT_JSON: ${FIREBASE_SERVICE_ACCOUNT_JSON:-}
+      CJASOS_PROVIDER_MAIN_SECRET: ${CJASOS_PROVIDER_MAIN_SECRET:-}
     depends_on:
       db:
         condition: service_healthy
