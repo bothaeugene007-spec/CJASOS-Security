@@ -17,12 +17,17 @@ import androidx.core.content.ContextCompat
 import za.co.cjasos.security.guard.GuardModeService
 
 class MainActivity : ComponentActivity() {
+    private var onArmed: (() -> Unit)? = null
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         val granted = results[Manifest.permission.RECORD_AUDIO] == true ||
             ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (granted) startGuardService()
+        if (granted) {
+            startGuardService()
+            onArmed?.invoke()
+        }
+        onArmed = null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -39,7 +44,7 @@ class MainActivity : ComponentActivity() {
                                 Text("Guard Mode", style = MaterialTheme.typography.titleLarge)
                                 Text(if (armed) "Armed — microphone foreground service active" else "Disarmed")
                                 Button(onClick = {
-                                    if (!armed) requestGuardPermission() else {
+                                    if (!armed) requestGuardPermission { armed = true } else {
                                         stopService(Intent(this@MainActivity, GuardModeService::class.java))
                                         armed = false
                                     }
@@ -47,24 +52,32 @@ class MainActivity : ComponentActivity() {
                                 Text("Guard Mode only listens after you explicitly arm it. A persistent system notification remains visible while armed.")
                             }
                         }
-                        Button(onClick = { /* SOS action is wired to incident API in the next integration step. */ }, modifier = Modifier.fillMaxWidth()) {
-                            Text("SOS — emergency help")
-                        }
-                        Text("Emergency call shortcuts (South Africa): Police 10111 • Ambulance 10177 • Mobile emergency 112")
+                        Button(
+                            enabled = armed,
+                            onClick = { startService(Intent(this@MainActivity, GuardModeService::class.java).setAction(GuardModeService.ACTION_SOS)) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Save SOS pre-trigger audio snapshot") }
+                        Text("This prototype currently saves the local audio snapshot only; it does not yet notify contacts or emergency services.")
+                        Text("South Africa emergency numbers: Police 10111 • Ambulance 10177 • Mobile emergency 112")
                     }
                 }
             }
         }
     }
 
-    private fun requestGuardPermission() {
+    private fun requestGuardPermission(onSuccess: () -> Unit) {
         val permissions = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT >= 33) permissions += Manifest.permission.POST_NOTIFICATIONS
-        permissionLauncher.launch(permissions.toTypedArray())
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startGuardService()
+            onSuccess()
+        } else {
+            onArmed = onSuccess
+            permissionLauncher.launch(permissions.toTypedArray())
+        }
     }
 
     private fun startGuardService() {
-        val intent = Intent(this, GuardModeService::class.java)
-        ContextCompat.startForegroundService(this, intent)
+        ContextCompat.startForegroundService(this, Intent(this, GuardModeService::class.java))
     }
 }
