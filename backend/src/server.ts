@@ -132,6 +132,41 @@ app.post("/v1/workspaces", auth, async (req: AuthedRequest,res,next) => {
   } catch(e) { await client.query("ROLLBACK"); next(e); } finally { client.release(); }
 });
 
+app.patch("/v1/workspaces/:workspaceId/guard-mode", auth, requireMember, async (req: AuthedRequest,res,next) => {
+  const parsed = z.object({ armed:z.boolean(), auto_record_mode:z.enum(["audio_only","audio_and_video"]).default("audio_and_video") }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error:"invalid_guard_mode_settings" });
+  try {
+    await pool.query("UPDATE workspace_members SET guard_mode_armed=$3,guard_armed_at=CASE WHEN $3 THEN now() ELSE NULL END,auto_record_mode=$4 WHERE workspace_id=$1 AND user_id=$2",[req.params.workspaceId,req.userId,parsed.data.armed,parsed.data.auto_record_mode]);
+    await pool.query("INSERT INTO workspace_guard_events(workspace_id,user_id,armed,auto_record_mode) VALUES($1,$2,$3,$4)",[req.params.workspaceId,req.userId,parsed.data.armed,parsed.data.auto_record_mode]);
+    res.json({ guard_mode_armed:parsed.data.armed,auto_record_mode:parsed.data.auto_record_mode });
+  } catch(e) { next(e); }
+});
+app.post("/v1/workspaces/:workspaceId/incidents/sos", auth, requireMember, async (req: AuthedRequest,res,next) => {
+  const parsed = z.object({ lat:z.number().min(-90).max(90).optional(),lon:z.number().min(-180).max(180).optional(),note:z.string().max(500).optional() }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error:"invalid_sos_payload" });
+  const client=await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const created=await client.query(
+      "INSERT INTO safety_incidents(workspace_id,triggered_by_user,trigger_type,state,initial_location,latest_location,escalation_tier) VALUES($1,$2,'manual_sos','active_sos',CASE WHEN $3::float8 IS NULL THEN NULL ELSE ST_SetSRID(ST_MakePoint($4,$3),4326)::geography END,CASE WHEN $3::float8 IS NULL THEN NULL ELSE ST_SetSRID(ST_MakePoint($4,$3),4326)::geography END,2) RETURNING id,state,opened_at",
+      [req.params.workspaceId,req.userId,parsed.data.lat ?? null,parsed.data.lon ?? null]
+    );
+    const payload={event:"manual_sos",note:parsed.data.note || null,location:parsed.data.lat === undefined ? null : {lat:parsed.data.lat,lon:parsed.data.lon}};
+    await client.query("INSERT INTO dispatch_outbox(workspace_id,incident_id,event_type,payload) VALUES($1,$2,'circle_notify',$3),($1,$2,'external_dispatch_webhook',$3)",[req.params.workspaceId,created.rows[0].id,payload]);
+    await client.query("COMMIT");
+    res.status(202).json({ incident:created.rows[0],notifications_queued:true,external_provider_delivery_pending:true,note:"SOS recorded. Delivery depends on the notification worker and configured provider credentials." });
+  } catch(e) { await client.query("ROLLBACK"); next(e); } finally { client.release(); }
+});
+app.patch("/v1/workspaces/:workspaceId/incidents/:incidentId/location", auth, requireMember, async (req: AuthedRequest,res,next) => {
+  const parsed=z.object({lat:z.number().min(-90).max(90),lon:z.number().min(-180).max(180)}).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({error:"invalid_location"});
+  try {
+    const updated=await pool.query("UPDATE safety_incidents SET latest_location=ST_SetSRID(ST_MakePoint($3,$4),4326)::geography,updated_at=now() WHERE id=$1 AND workspace_id=$2 AND state IN ('countdown','active_sos','dispatch_requested') RETURNING id,updated_at",[req.params.incidentId,req.params.workspaceId,parsed.data.lon,parsed.data.lat]);
+    if (!updated.rowCount) return res.status(404).json({error:"active_incident_not_found"});
+    res.json({incident:updated.rows[0]});
+  } catch(e) { next(e); }
+});
+
 app.post("/v1/devices/tokens", auth, async (req: AuthedRequest,res,next) => {
   const parsed = z.object({ platform:z.enum(["android","ios"]),provider:z.enum(["fcm","apns"]),token:z.string().min(20).max(4096) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error:"invalid_device_token" });
