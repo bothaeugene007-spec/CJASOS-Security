@@ -68,7 +68,11 @@ app.post("/v1/auth/register", async (req, res, next) => {
     const stored = await passwordHash(input.password);
     const created = await pool.query("INSERT INTO users(email,display_name,password_hash) VALUES(lower($1),$2,$3) RETURNING id,email,display_name", [input.email,input.display_name || input.email,stored]);
     const user = created.rows[0];
-    res.status(201).json({ user, access_token: issueAccess(user.id), token_type: "Bearer" });
+    const refreshToken = randomBytes(48).toString("base64url");
+    const familyId = randomBytes(16).toString("hex");
+    const days = Number(process.env.REFRESH_TOKEN_TTL_DAYS || 30);
+    await pool.query("INSERT INTO refresh_tokens(family_id,user_id,token_hash,expires_at) VALUES($1,$2,$3,now()+make_interval(days => $4::int))", [familyId,user.id,hash(refreshToken),days]);
+    res.status(201).json({ user, access_token: issueAccess(user.id), refresh_token: refreshToken, token_type: "Bearer" });
   } catch (e: any) { if (e?.code === "23505") return res.status(409).json({ error: "email_already_registered" }); next(e); }
 });
 app.post("/v1/auth/login", async (req, res, next) => {
