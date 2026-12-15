@@ -11,3 +11,6 @@ Planned components:
 - APNs registration and location sharing only after explicit consent.
 
 No iOS app bundle or signed build is available yet. An Apple Developer Team, bundle identifier, signing profile and physical-device verification are required before distribution.
+
+
+The platform-independent ring-buffer core is exposed as a Swift Package in this folder and has XCTest coverage in `Tests/CJASOSCoreTests`.
