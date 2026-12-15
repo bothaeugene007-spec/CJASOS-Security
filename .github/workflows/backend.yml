@@ -3,17 +3,42 @@ on:
   push:
     paths:
       - "backend/**"
+      - "database/**"
       - ".github/workflows/backend.yml"
   pull_request:
     paths:
       - "backend/**"
+      - "database/**"
       - ".github/workflows/backend.yml"
 jobs:
-  typecheck:
+  typecheck-and-integration:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_DB: cjasos
+          POSTGRES_USER: cjasos
+          POSTGRES_PASSWORD: cjasos-test-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cjasos -d cjasos"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     defaults:
       run:
         working-directory: backend
+    env:
+      NODE_ENV: test
+      PORT: 8080
+      DATABASE_URL: postgres://cjasos:cjasos-test-password@localhost:5432/cjasos
+      JWT_ACCESS_SECRET: ci-only-access-secret-32-characters-minimum
+      JWT_REFRESH_SECRET: ci-only-refresh-secret-32-characters-minimum
+      ACCESS_TOKEN_TTL_SECONDS: 900
+      REFRESH_TOKEN_TTL_DAYS: 30
+      CORS_ORIGIN: ""
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,4 +47,7 @@ jobs:
           cache: npm
           cache-dependency-path: backend/package.json
       - run: npm install
-      - run: npm run build
+      - name: Compile backend
+        run: npm run build
+      - name: Run PostgreSQL/PostGIS API integration tests
+        run: npm test
