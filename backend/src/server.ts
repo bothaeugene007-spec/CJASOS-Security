@@ -78,9 +78,21 @@ app.post("/v1/auth/register", async (req, res, next) => {
 app.post("/v1/auth/login", async (req, res, next) => {
   try {
     const input = z.object({ email: z.string().email(), password: z.string().min(1) }).parse(req.body);
+    const guardKey = hash("login:" + input.email.toLowerCase());
+    const guard = await pool.query("SELECT locked_until FROM login_attempt_guard WHERE guard_key=$1",[guardKey]);
+    if (guard.rows[0]?.locked_until && new Date(guard.rows[0].locked_until) > new Date()) {
+      return res.status(429).json({ error:"login_temporarily_locked" });
+    }
     const found = await pool.query("SELECT id,email,display_name,password_hash FROM users WHERE email=lower($1)", [input.email]);
     const user = found.rows[0];
-    if (!user?.password_hash || !(await verifyPassword(input.password,user.password_hash))) return res.status(401).json({ error: "invalid_credentials" });
+    if (!user?.password_hash || !(await verifyPassword(input.password,user.password_hash))) {
+      await pool.query(
+        "INSERT INTO login_attempt_guard(guard_key,failed_attempts,locked_until,updated_at) VALUES($1,1,NULL,now()) ON CONFLICT(guard_key) DO UPDATE SET failed_attempts=login_attempt_guard.failed_attempts+1,locked_until=CASE WHEN login_attempt_guard.failed_attempts+1>=5 THEN now()+interval '15 minutes' ELSE login_attempt_guard.locked_until END,updated_at=now()",
+        [guardKey]
+      );
+      return res.status(401).json({ error: "invalid_credentials" });
+    }
+    await pool.query("DELETE FROM login_attempt_guard WHERE guard_key=$1",[guardKey]);
     const raw = randomBytes(48).toString("base64url");
     const familyId = randomBytes(16).toString("hex");
     const days = Number(process.env.REFRESH_TOKEN_TTL_DAYS || 30);
