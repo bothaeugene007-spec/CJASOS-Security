@@ -82,7 +82,42 @@ class AuthSession(private val context: Context) : AccessTokenProvider {
     fun hasSession(): Boolean = !readSecret("access_token").isNullOrBlank()
 
     fun clear() {
-        prefs.edit().remove("access_token").remove("refresh_token").remove("api_base_url").apply()
+        prefs.edit().remove("access_token").remove("refresh_token").remove("api_base_url").remove("workspace_id").apply()
+    }
+
+    suspend fun createFamilyWorkspace(name: String): String {
+        val response = AuthorizedRequestExecutor(this).execute(
+            "POST",
+            apiBaseUrl() + "/v1/workspaces",
+            JSONObject().put("name", name.trim()).put("workspace_type", "family").toString()
+        )
+        if (response.statusCode !in 200..299) throw IllegalStateException("Workspace creation failed (HTTP " + response.statusCode + ").")
+        val id = JSONObject(response.body).getJSONObject("workspace").getString("id")
+        prefs.edit().putString("workspace_id", id).apply()
+        return id
+    }
+
+    fun workspaceId(): String? = prefs.getString("workspace_id", null)
+
+    suspend fun setGuardMode(armed: Boolean) {
+        val id = workspaceId() ?: return
+        val response = AuthorizedRequestExecutor(this).execute(
+            "PATCH",
+            apiBaseUrl() + "/v1/workspaces/" + id + "/guard-mode",
+            JSONObject().put("armed", armed).put("auto_record_mode", "audio_only").toString()
+        )
+        if (response.statusCode !in 200..299) throw IllegalStateException("Guard Mode sync failed (HTTP " + response.statusCode + ").")
+    }
+
+    suspend fun sendManualSos(note: String): String {
+        val id = workspaceId() ?: throw IllegalStateException("Create a family workspace first.")
+        val response = AuthorizedRequestExecutor(this).execute(
+            "POST",
+            apiBaseUrl() + "/v1/workspaces/" + id + "/incidents/sos",
+            JSONObject().put("note", note).toString()
+        )
+        if (response.statusCode !in 200..299) throw IllegalStateException("SOS request failed (HTTP " + response.statusCode + ").")
+        return response.body
     }
 
     fun saveApiBaseUrl(value: String) {
