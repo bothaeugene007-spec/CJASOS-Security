@@ -19,7 +19,7 @@ const api = async (path, { method = "GET", token, body } = {}) => {
 };
 
 const applyMigrations = async () => {
-  for (const file of ["../database/001_initial_safety_schema.sql", "../database/002_guard_and_dispatch_audit.sql"]) {
+  for (const file of ["../../database/001_initial_safety_schema.sql", "../../database/002_guard_and_dispatch_audit.sql"]) {
     await pool.query(await readFile(new URL(file, import.meta.url), "utf8"));
   }
 };
