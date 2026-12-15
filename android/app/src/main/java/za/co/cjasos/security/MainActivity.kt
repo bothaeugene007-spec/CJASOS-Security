@@ -10,12 +10,19 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.launch
+import za.co.cjasos.security.auth.AuthSession
 import za.co.cjasos.security.guard.GuardModeService
+import za.co.cjasos.security.notifications.DeviceTokenRegistrar
 
 class MainActivity : ComponentActivity() {
     private var onArmed: (() -> Unit)? = null
@@ -45,13 +52,128 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             MaterialTheme {
+                val auth = remember { AuthSession(applicationContext) }
+                val scope = rememberCoroutineScope()
+                var apiUrl by remember { mutableStateOf(auth.apiBaseUrl()) }
+                var email by remember { mutableStateOf("") }
+                var password by remember { mutableStateOf("") }
+                var displayName by remember { mutableStateOf("") }
+                var registering by remember { mutableStateOf(false) }
+                var signedIn by remember { mutableStateOf(auth.hasSession()) }
+                var authBusy by remember { mutableStateOf(false) }
+                var authMessage by remember { mutableStateOf("") }
                 var armed by remember { mutableStateOf(false) }
+
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column(
+                        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
                         Text("CJASOS Security", style = MaterialTheme.typography.headlineMedium)
                         Text("Family • Home • Farm safety")
+
                         Card {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("Account & alerts", style = MaterialTheme.typography.titleLarge)
+                                if (signedIn) {
+                                    Text("Signed in on this device. Your session is encrypted using Android Keystore.")
+                                    OutlinedButton(
+                                        enabled = !authBusy,
+                                        onClick = {
+                                            authBusy = true
+                                            scope.launch {
+                                                runCatching { auth.logout(apiUrl) }
+                                                signedIn = false
+                                                authBusy = false
+                                                authMessage = "Signed out."
+                                            }
+                                        }
+                                    ) { Text("Sign out") }
+                                } else {
+                                    OutlinedTextField(
+                                        value = apiUrl,
+                                        onValueChange = { apiUrl = it },
+                                        label = { Text("Secure API address (HTTPS)") },
+                                        placeholder = { Text("https://your-api.example.com") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    OutlinedTextField(
+                                        value = email,
+                                        onValueChange = { email = it },
+                                        label = { Text("Email address") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    if (registering) {
+                                        OutlinedTextField(
+                                            value = displayName,
+                                            onValueChange = { displayName = it },
+                                            label = { Text("Your name") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    OutlinedTextField(
+                                        value = password,
+                                        onValueChange = { password = it },
+                                        label = { Text("Password (12+ characters)") },
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            enabled = !authBusy && apiUrl.startsWith("https://") && email.contains("@") &&
+                                                password.isNotBlank() && (!registering || (password.length >= 12 && displayName.isNotBlank())),
+                                            onClick = {
+                                                authBusy = true
+                                                authMessage = ""
+                                                scope.launch {
+                                                    runCatching {
+                                                        val normalizedUrl = apiUrl.trim().trimEnd('/')
+                                                        auth.saveApiBaseUrl(normalizedUrl)
+                                                        if (registering) auth.register(normalizedUrl, email, password, displayName)
+                                                        else auth.login(normalizedUrl, email, password)
+                                                    }.onSuccess {
+                                                        signedIn = true
+                                                        authMessage = "Signed in. Registering this device for push alerts…"
+                                                        FirebaseMessaging.getInstance().token
+                                                            .addOnSuccessListener { token ->
+                                                                scope.launch {
+                                                                    DeviceTokenRegistrar.saveToken(applicationContext, token)
+                                                                    val registered = runCatching {
+                                                                        DeviceTokenRegistrar.registerPendingToken(applicationContext, apiUrl, auth.getValidAccessToken())
+                                                                    }.getOrDefault(false)
+                                                                    authMessage = if (registered) "Device registered for push alerts." else
+                                                                        "Signed in. Push registration will retry when the API is available."
+                                                                }
+                                                            }
+                                                            .addOnFailureListener {
+                                                                authMessage = "Signed in. Firebase could not provide a device token yet."
+                                                            }
+                                                    }.onFailure {
+                                                        authMessage = it.message ?: "Could not sign in. Check the API address and connection."
+                                                    }
+                                                    authBusy = false
+                                                }
+                                            }
+                                        ) { Text(if (authBusy) "Please wait…" else if (registering) "Create account" else "Sign in") }
+                                        TextButton(onClick = { registering = !registering; authMessage = "" }) {
+                                            Text(if (registering) "I have an account" else "Create account")
+                                        }
+                                    }
+                                }
+                                if (authMessage.isNotBlank()) Text(authMessage, style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    "Use the HTTPS API address supplied by the CJASOS deployment administrator. Do not enter passwords or service-account keys anywhere except this sign-in screen.",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+
+                        Card {
+                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Guard Mode", style = MaterialTheme.typography.titleLarge)
                                 Text(if (armed) "Armed — microphone foreground service active" else "Disarmed")
                                 Button(onClick = {
