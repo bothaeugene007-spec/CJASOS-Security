@@ -120,8 +120,7 @@ app.post("/v1/workspaces/:workspaceId/incidents/auto-voice-trigger", auth, requi
   if (!parsed.success) return res.status(400).json({ error:"invalid_trigger_payload" });
   const {reason,confidence,lat,lon,corroborating_signals,immediate_dispatch} = parsed.data;
   // Unknown speaker alone must never trigger an external dispatch.
-  const confirmed = reason === "distress_voice" && confidence >= 0.9;
-  const dispatch = immediate_dispatch || confirmed || corroborating_signals.length >= 2;
+  const dispatch = immediate_dispatch || corroborating_signals.length >= 2;
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -129,13 +128,13 @@ app.post("/v1/workspaces/:workspaceId/incidents/auto-voice-trigger", auth, requi
     let incidentId: string;
     if (existing.rows[0]) incidentId = existing.rows[0].id;
     else {
-      const created = await client.query("INSERT INTO safety_incidents(workspace_id,triggered_by_user,trigger_type,state,initial_location,latest_location,escalation_tier) VALUES($1,$2,$3,'active_sos',CASE WHEN $4::float8 IS NULL THEN NULL ELSE ST_SetSRID(ST_MakePoint($5,$4),4326)::geography END,CASE WHEN $4::float8 IS NULL THEN NULL ELSE ST_SetSRID(ST_MakePoint($5,$4),4326)::geography END,1) RETURNING id",[req.params.workspaceId,req.userId,reason,lat ?? null,lon ?? null]);
+      const created = await client.query("INSERT INTO safety_incidents(workspace_id,triggered_by_user,trigger_type,state,initial_location,latest_location,escalation_tier) VALUES($1,$2,$3,'countdown',CASE WHEN $4::float8 IS NULL THEN NULL ELSE ST_SetSRID(ST_MakePoint($5,$4),4326)::geography END,CASE WHEN $4::float8 IS NULL THEN NULL ELSE ST_SetSRID(ST_MakePoint($5,$4),4326)::geography END,1) RETURNING id",[req.params.workspaceId,req.userId,reason,lat ?? null,lon ?? null]);
       incidentId = created.rows[0].id;
     }
     await client.query("INSERT INTO dispatch_outbox(workspace_id,incident_id,event_type,payload) VALUES($1,$2,'circle_notify',$3)",[req.params.workspaceId,incidentId,{reason,confidence,corroborating_signals,location:lat === undefined ? null : {lat,lon}}]);
     if (dispatch) await client.query("UPDATE safety_incidents SET state='dispatch_requested',escalation_tier=2,updated_at=now() WHERE id=$1",[incidentId]);
     await client.query("COMMIT");
-    res.status(202).json({ incident_id:incidentId,state:dispatch ? "dispatch_requested" : "active_sos",external_dispatch_queued:false,note:"Circle notification queued. Security-provider dispatch is not enabled until a verified provider is configured." });
+    res.status(202).json({ incident_id:incidentId,state:dispatch ? "dispatch_requested" : "countdown",external_dispatch_queued:false,note:"Circle notification queued. Security-provider dispatch is not enabled until a verified provider is configured." });
   } catch(e) { await client.query("ROLLBACK"); next(e); } finally { client.release(); }
 });
 
