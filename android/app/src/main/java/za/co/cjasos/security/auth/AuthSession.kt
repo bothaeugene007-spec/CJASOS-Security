@@ -120,6 +120,51 @@ class AuthSession(private val context: Context) : AccessTokenProvider {
         return response.body
     }
 
+    suspend fun registerDeviceToken(token: String): Boolean {
+        za.co.cjasos.security.notifications.DeviceTokenRegistrar.saveToken(context, token)
+        val response = AuthorizedRequestExecutor(this).execute(
+            "POST",
+            apiBaseUrl() + "/v1/devices/tokens",
+            JSONObject().put("platform", "android").put("provider", "fcm").put("token", token).toString()
+        )
+        return response.statusCode in 200..299
+    }
+
+    suspend fun createWorkspaceInvite(email: String): String {
+        val id = workspaceId() ?: throw IllegalStateException("Create a family workspace first.")
+        val response = AuthorizedRequestExecutor(this).execute(
+            "POST",
+            apiBaseUrl() + "/v1/workspaces/" + id + "/invites",
+            JSONObject().put("invited_email", email.trim()).put("role", "member").toString()
+        )
+        if (response.statusCode !in 200..299) throw IllegalStateException("Invite creation failed (HTTP " + response.statusCode + ").")
+        return JSONObject(response.body).getString("invite_token")
+    }
+
+    suspend fun acceptWorkspaceInvite(token: String): String {
+        val response = AuthorizedRequestExecutor(this).execute(
+            "POST",
+            apiBaseUrl() + "/v1/invites/accept",
+            JSONObject().put("invite_token", token.trim()).toString()
+        )
+        if (response.statusCode !in 200..299) throw IllegalStateException("Invite acceptance failed (HTTP " + response.statusCode + ").")
+        val id = JSONObject(response.body).getString("workspace_id")
+        prefs.edit().putString("workspace_id", id).apply()
+        return id
+    }
+
+    suspend fun updateConsent(liveShareEnabled: Boolean, sosAlertsEnabled: Boolean) {
+        val id = workspaceId() ?: throw IllegalStateException("Join a family workspace first.")
+        val response = AuthorizedRequestExecutor(this).execute(
+            "PATCH",
+            apiBaseUrl() + "/v1/workspaces/" + id + "/consent",
+            JSONObject().put("live_share_enabled", liveShareEnabled)
+                .put("share_until", JSONObject.NULL)
+                .put("sos_alerts_enabled", sosAlertsEnabled).toString()
+        )
+        if (response.statusCode !in 200..299) throw IllegalStateException("Consent settings failed (HTTP " + response.statusCode + ").")
+    }
+
     fun saveApiBaseUrl(value: String) {
         prefs.edit().putString("api_base_url", value.trim().trimEnd('/')).apply()
     }
