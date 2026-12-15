@@ -14,7 +14,7 @@
 6. Check `http://localhost:8080/health`; expected response is `{"status":"ok","database":"connected"}`.
 7. Stop with `docker compose down`. Keep the database volume; use `docker compose down -v` only when intentionally deleting all local data.
 
-The compose stack applies both SQL migrations to a new database and starts the API plus the dispatch worker. Existing persistent database volumes do not automatically rerun init scripts; apply any new migration manually to those databases.
+The compose stack applies both SQL migrations to a new database and starts the API plus the dispatch worker. Its internal PostgreSQL connection is explicitly non-TLS; for a managed database, set `DATABASE_SSL=true` and configure certificate verification (`DATABASE_SSL_REJECT_UNAUTHORIZED=true`) as required by the provider. Existing persistent database volumes do not automatically rerun init scripts; apply any new migration manually to those databases.
 
 ## Notification and security-provider setup
 
