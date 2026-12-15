@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "813435188777",
+    "project_id": "cjasos-security",
+    "storage_bucket": "cjasos-security.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:813435188777:android:2ab8d7e6cd41186b5f0e38",
+        "android_client_info": {
+          "package_name": "za.co.cjasos.security"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA5GB-IPbqmxUdg6g-ndNQSFIH6IlVPHUI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
