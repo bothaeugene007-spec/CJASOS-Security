@@ -16,3 +16,6 @@ Node.js 20+, TypeScript, Express and PostgreSQL/PostGIS.
 - `POST /v1/workspaces/:workspaceId/incidents/auto-voice-trigger`
 
 The starter intentionally does not send real emergency calls. Provider dispatch requires a verified security-company integration and explicit workspace configuration. Push/SMS and object-storage adapters are separate deployment tasks.
+
+
+CI runs on pushes affecting this directory. The backend package no longer depends on the invalid `@types/helmet` stub; Helmet ships its own TypeScript definitions.
