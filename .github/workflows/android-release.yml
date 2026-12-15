@@ -1,0 +1,71 @@
+name: Signed Android Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      CJASOS_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_STORE_PASSWORD }}
+      CJASOS_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+      CJASOS_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check signing secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$KEYSTORE_B64" || { echo "::error::Missing ANDROID_UPLOAD_KEYSTORE_BASE64 repository secret"; exit 1; }
+          test -n "$CJASOS_UPLOAD_STORE_PASSWORD" || { echo "::error::Missing ANDROID_UPLOAD_STORE_PASSWORD repository secret"; exit 1; }
+          test -n "$CJASOS_UPLOAD_KEY_ALIAS" || { echo "::error::Missing ANDROID_UPLOAD_KEY_ALIAS repository secret"; exit 1; }
+          test -n "$CJASOS_UPLOAD_KEY_PASSWORD" || { echo "::error::Missing ANDROID_UPLOAD_KEY_PASSWORD repository secret"; exit 1; }
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/cjasos-upload-key.jks"
+          test -s "$RUNNER_TEMP/cjasos-upload-key.jks"
+          echo "CJASOS_UPLOAD_STORE_FILE=$RUNNER_TEMP/cjasos-upload-key.jks" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Accept Android SDK licenses and install build packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+
+      - name: Run Android unit tests
+        working-directory: android
+        run: gradle testDebugUnitTest
+
+      - name: Build signed APK and Play Store bundle
+        working-directory: android
+        run: gradle assembleRelease bundleRelease
+
+      - name: Verify APK signature
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs android/app/build/outputs/apk/release/app-release.apk
+
+      - name: Verify AAB signature
+        run: jarsigner -verify -verbose -certs android/app/build/outputs/bundle/release/app-release.aab
+
+      - name: Upload signed release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: cjasos-security-signed-release
+          path: |
+            android/app/build/outputs/apk/release/app-release.apk
+            android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 30
