@@ -63,8 +63,9 @@ async function processOne(): Promise<boolean> {
       "SELECT id,workspace_id,incident_id,event_type,payload,attempts FROM dispatch_outbox WHERE status IN ('pending','failed') AND next_attempt_at<=now() ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1"
     );
     if (!selected.rowCount) { await client.query("COMMIT"); return false; }
-    row = selected.rows[0];
-    await client.query("UPDATE dispatch_outbox SET status='processing',attempts=attempts+1 WHERE id=$1",[row.id]);
+    const selectedRow = selected.rows[0] as OutboxRow;
+    row = selectedRow;
+    await client.query("UPDATE dispatch_outbox SET status='processing',attempts=attempts+1 WHERE id=$1",[selectedRow.id]);
     await client.query("COMMIT");
   } catch (error) { await client.query("ROLLBACK"); throw error; }
   finally { client.release(); }
@@ -86,21 +87,21 @@ async function processOne(): Promise<boolean> {
       }
       const members = await pool.query(
         "SELECT DISTINCT t.token FROM workspace_members m JOIN user_device_tokens t ON t.user_id=m.user_id AND t.is_active=TRUE WHERE m.workspace_id=$1 AND m.sos_alerts_enabled=TRUE",
-        [row.workspace_id]
+        [claimed.workspace_id]
       );
-      const incident = await pool.query("SELECT id,trigger_type,state FROM safety_incidents WHERE id=$1",[row.incident_id]);
+      const incident = await pool.query("SELECT id,trigger_type,state FROM safety_incidents WHERE id=$1",[claimed.incident_id]);
       const tokens = members.rows.map((r:any)=>r.token as string);
       if (tokens.length) {
         const result = await admin.messaging().sendEachForMulticast({
           tokens,
           notification:{title:"CJASOS safety alert",body:`Safety incident: ${incident.rows[0]?.trigger_type || "SOS"}`},
-          data:{incident_id:row.incident_id,workspace_id:row.workspace_id,state:incident.rows[0]?.state || "unknown"}
+          data:{incident_id:claimed.incident_id,workspace_id:claimed.workspace_id,state:incident.rows[0]?.state || "unknown"}
         });
         for (let i=0;i<result.responses.length;i++) {
           const response=result.responses[i];
           await pool.query(
             "INSERT INTO alert_delivery_attempts(outbox_id,incident_id,channel,destination,status,error_message,provider_msg_id) VALUES($1,$2,'fcm',$3,$4,$5,$6)",
-            [row.id,row.incident_id,tokens[i],response.success?"sent":"failed",response.success?null:response.error?.message || "FCM error",response.success?response.messageId:null]
+            [claimed.id,claimed.incident_id,tokens[i],response.success?"sent":"failed",response.success?null:response.error?.message || "FCM error",response.success?response.messageId:null]
           );
           if (!response.success && ["messaging/registration-token-not-registered","messaging/invalid-registration-token"].includes(response.error?.code || "")) {
             await pool.query("UPDATE user_device_tokens SET is_active=FALSE WHERE token=$1",[tokens[i]]);
@@ -109,15 +110,15 @@ async function processOne(): Promise<boolean> {
         if (result.failureCount) throw new Error(`FCM delivery failed for ${result.failureCount} device(s)`);
       }
     }
-    await pool.query("UPDATE dispatch_outbox SET status='sent',sent_at=now() WHERE id=$1",[row.id]);
+    await pool.query("UPDATE dispatch_outbox SET status='sent',sent_at=now() WHERE id=$1",[claimed.id]);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown dispatch error";
     const nextAttempt = Math.min(3600,Math.pow(2,Math.min(claimed.attempts+1,10))*5);
     await pool.query(
       "UPDATE dispatch_outbox SET status=$2,next_attempt_at=now()+make_interval(secs=>$3::int) WHERE id=$1",
-      [row.id,row.attempts+1>=maxAttempts?"failed":"pending",nextAttempt]
+      [claimed.id,claimed.attempts+1>=maxAttempts?"failed":"pending",nextAttempt]
     );
-    console.error("CJASOS dispatch attempt failed",row.id,message);
+    console.error("CJASOS dispatch attempt failed",claimed.id,message);
   }
   return true;
 }
