@@ -21,6 +21,7 @@ services:
       context: ./backend
     environment:
       NODE_ENV: production
+      DATABASE_SSL: "false"
       PORT: 8080
       DATABASE_URL: postgres://cjasos:${POSTGRES_PASSWORD}@db:5432/cjasos
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Set JWT_ACCESS_SECRET in .env}
@@ -41,6 +42,7 @@ services:
     command: ["npm", "run", "worker"]
     environment:
       NODE_ENV: production
+      DATABASE_SSL: "false"
       DATABASE_URL: postgres://cjasos:${POSTGRES_PASSWORD}@db:5432/cjasos
       DISPATCH_POLL_MS: 3000
       DISPATCH_MAX_ATTEMPTS: 8
