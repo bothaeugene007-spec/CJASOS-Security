@@ -76,6 +76,15 @@ class GuardModeService : Service() {
         }
     }
 
+    private fun stopAudioBuffer() {
+        running.set(false)
+        try { recorder?.stop() } catch (_: Exception) {}
+        recorder?.release()
+        recorder = null
+        captureThread?.join(500)
+        captureThread = null
+    }
+
     private fun flushPreTriggerAudio() {
         val pcm = ring.snapshot()
         if (pcm.isEmpty()) return
