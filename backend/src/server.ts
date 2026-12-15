@@ -142,6 +142,53 @@ app.post("/v1/workspaces/:workspaceId/incidents/auto-voice-trigger", auth, requi
   } catch(e) { await client.query("ROLLBACK"); next(e); } finally { client.release(); }
 });
 
+
+app.post("/v1/auth/logout", auth, async (req: AuthedRequest,res,next) => {
+  const parsed = z.object({ refresh_token:z.string().min(20) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error:"invalid_logout_request" });
+  try {
+    await pool.query("UPDATE refresh_tokens SET revoked_at=now() WHERE user_id=$1 AND token_hash=$2 AND revoked_at IS NULL",[req.userId,hash(parsed.data.refresh_token)]);
+    res.status(204).end();
+  } catch(e) { next(e); }
+});
+app.post("/v1/workspaces/:workspaceId/invites", auth, requireMember, async (req: AuthedRequest,res,next) => {
+  const parsed = z.object({ invited_email:z.string().email().max(254), role:z.enum(["admin","member"]).default("member") }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error:"invalid_invite" });
+  try {
+    const roleCheck = await pool.query("SELECT role FROM workspace_members WHERE workspace_id=$1 AND user_id=$2",[req.params.workspaceId,req.userId]);
+    if (!["owner","admin"].includes(roleCheck.rows[0]?.role)) return res.status(403).json({ error:"workspace_admin_required" });
+    const raw = randomBytes(32).toString("base64url");
+    const invite = await pool.query("INSERT INTO workspace_invites(workspace_id,invited_email,role,invite_token_hash,expires_at) VALUES($1,lower($2),$3,$4,now()+interval '7 days') RETURNING id,invited_email,role,expires_at",[req.params.workspaceId,parsed.data.invited_email,parsed.data.role,hash(raw)]);
+    res.status(201).json({ invite:invite.rows[0],invite_token:raw,note:"Share this one-time token privately. Email/SMS delivery is not configured yet." });
+  } catch(e) { next(e); }
+});
+app.post("/v1/invites/accept", auth, async (req: AuthedRequest,res,next) => {
+  const parsed = z.object({ invite_token:z.string().min(20) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error:"invalid_invite_token" });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const invite = await client.query("SELECT * FROM workspace_invites WHERE invite_token_hash=$1 AND accepted_at IS NULL AND expires_at>now() FOR UPDATE",[hash(parsed.data.invite_token)]);
+    if (!invite.rows[0]) { await client.query("ROLLBACK"); return res.status(404).json({ error:"invite_invalid_or_expired" }); }
+    const email = await client.query("SELECT email FROM users WHERE id=$1",[req.userId]);
+    if (email.rows[0]?.email?.toLowerCase() !== invite.rows[0].invited_email.toLowerCase()) {
+      await client.query("ROLLBACK"); return res.status(403).json({ error:"invite_email_mismatch" });
+    }
+    await client.query("INSERT INTO workspace_members(workspace_id,user_id,role) VALUES($1,$2,$3) ON CONFLICT(workspace_id,user_id) DO NOTHING",[invite.rows[0].workspace_id,req.userId,invite.rows[0].role]);
+    await client.query("UPDATE workspace_invites SET accepted_at=now() WHERE id=$1",[invite.rows[0].id]);
+    await client.query("COMMIT");
+    res.json({ workspace_id:invite.rows[0].workspace_id,joined:true,live_share_enabled:false });
+  } catch(e) { await client.query("ROLLBACK"); next(e); } finally { client.release(); }
+});
+app.patch("/v1/workspaces/:workspaceId/consent", auth, requireMember, async (req: AuthedRequest,res,next) => {
+  const parsed = z.object({ live_share_enabled:z.boolean(),share_until:z.string().datetime().nullable().optional(),sos_alerts_enabled:z.boolean() }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error:"invalid_consent_settings" });
+  try {
+    await pool.query("UPDATE workspace_members SET live_share_enabled=$3,share_until=$4,sos_alerts_enabled=$5 WHERE workspace_id=$1 AND user_id=$2",[req.params.workspaceId,req.userId,parsed.data.live_share_enabled,parsed.data.share_until ?? null,parsed.data.sos_alerts_enabled]);
+    await pool.query("INSERT INTO workspace_consent_events(workspace_id,user_id,live_share_enabled,share_until,sos_alerts_enabled) VALUES($1,$2,$3,$4,$5)",[req.params.workspaceId,req.userId,parsed.data.live_share_enabled,parsed.data.share_until ?? null,parsed.data.sos_alerts_enabled]);
+    res.json({ live_share_enabled:parsed.data.live_share_enabled,share_until:parsed.data.share_until ?? null,sos_alerts_enabled:parsed.data.sos_alerts_enabled });
+  } catch(e) { next(e); }
+});
 app.post("/v1/workspaces/:workspaceId/incidents/:incidentId/confirm", auth, requireMember, async (req: AuthedRequest,res,next) => {
   try {
     const updated = await pool.query(
