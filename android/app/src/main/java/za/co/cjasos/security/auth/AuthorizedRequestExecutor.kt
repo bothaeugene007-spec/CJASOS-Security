@@ -21,7 +21,6 @@ data class ApiResponse(val statusCode: Int, val body: String)
  */
 class AuthorizedRequestExecutor(private val tokens: AccessTokenProvider) {
     private val refreshMutex = Mutex()
-    @Volatile private var lastKnownAccessToken: String? = null
 
     suspend fun execute(
         method: String,
@@ -29,15 +28,14 @@ class AuthorizedRequestExecutor(private val tokens: AccessTokenProvider) {
         jsonBody: String? = null
     ): ApiResponse {
         val firstToken = tokens.getValidAccessToken()
-        lastKnownAccessToken = firstToken
         val first = sendOnce(method, url, jsonBody, firstToken)
         if (first.statusCode != 401) return first
 
         val freshToken = refreshMutex.withLock {
             // Another request may already have refreshed while this request waited.
             val current = tokens.getValidAccessToken()
-            if (current != firstToken && current != lastKnownAccessToken) current
-            else tokens.forceRefreshOnUnauthorized().also { lastKnownAccessToken = it }
+            if (current != firstToken) current
+            else tokens.forceRefreshOnUnauthorized()
         }
         return sendOnce(method, url, jsonBody, freshToken)
     }
