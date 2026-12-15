@@ -64,7 +64,28 @@ class MainActivity : ComponentActivity() {
                 var authMessage by remember { mutableStateOf("") }
                 var workspaceName by remember { mutableStateOf("My Family") }
                 var workspaceId by remember { mutableStateOf(auth.workspaceId()) }
+                var inviteEmail by remember { mutableStateOf("") }
+                var inviteToken by remember { mutableStateOf("") }
+                var generatedInviteToken by remember { mutableStateOf("") }
+                var shareLocation by remember { mutableStateOf(false) }
+                var sosAlerts by remember { mutableStateOf(true) }
                 var armed by remember { mutableStateOf(false) }
+
+                LaunchedEffect(signedIn) {
+                    if (signedIn) {
+                        FirebaseMessaging.getInstance().token
+                            .addOnSuccessListener { token ->
+                                scope.launch {
+                                    val registered = runCatching { auth.registerDeviceToken(token) }.getOrDefault(false)
+                                    authMessage = if (registered) "Device registered for push alerts." else
+                                        "Signed in. Push registration will retry when the API is available."
+                                }
+                            }
+                            .addOnFailureListener {
+                                authMessage = "Signed in. Firebase could not provide a device token yet."
+                            }
+                    }
+                }
 
                 Surface(modifier = Modifier.fillMaxSize()) {
                     Column(
@@ -142,20 +163,6 @@ class MainActivity : ComponentActivity() {
                                                         signedIn = true
                                                         workspaceId = auth.workspaceId()
                                                         authMessage = "Signed in. Registering this device for push alerts…"
-                                                        FirebaseMessaging.getInstance().token
-                                                            .addOnSuccessListener { token ->
-                                                                scope.launch {
-                                                                    DeviceTokenRegistrar.saveToken(applicationContext, token)
-                                                                    val registered = runCatching {
-                                                                        DeviceTokenRegistrar.registerPendingToken(applicationContext, apiUrl, auth.getValidAccessToken())
-                                                                    }.getOrDefault(false)
-                                                                    authMessage = if (registered) "Device registered for push alerts." else
-                                                                        "Signed in. Push registration will retry when the API is available."
-                                                                }
-                                                            }
-                                                            .addOnFailureListener {
-                                                                authMessage = "Signed in. Firebase could not provide a device token yet."
-                                                            }
                                                     }.onFailure {
                                                         authMessage = it.message ?: "Could not sign in. Check the API address and connection."
                                                     }
@@ -193,8 +200,87 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                     ) { Text(if (authBusy) "Please wait…" else "Create family workspace") }
+                                    HorizontalDivider()
+                                    Text("Already invited to a family?")
+                                    OutlinedTextField(
+                                        value = inviteToken,
+                                        onValueChange = { inviteToken = it },
+                                        label = { Text("Invitation token") },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Button(
+                                        enabled = !authBusy && inviteToken.length >= 20,
+                                        onClick = {
+                                            authBusy = true
+                                            scope.launch {
+                                                runCatching { auth.acceptWorkspaceInvite(inviteToken) }
+                                                    .onSuccess {
+                                                        workspaceId = it
+                                                        authMessage = "You joined the family workspace."
+                                                    }
+                                                    .onFailure { authMessage = it.message ?: "Invite could not be accepted." }
+                                                authBusy = false
+                                            }
+                                        }
+                                    ) { Text("Accept invitation") }
                                 } else if (signedIn && workspaceId != null) {
                                     Text("Family workspace connected.")
+                                    OutlinedTextField(
+                                        value = inviteEmail,
+                                        onValueChange = { inviteEmail = it },
+                                        label = { Text("Invite family member by email") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Button(
+                                        enabled = !authBusy && inviteEmail.contains("@"),
+                                        onClick = {
+                                            authBusy = true
+                                            scope.launch {
+                                                runCatching { auth.createWorkspaceInvite(inviteEmail) }
+                                                    .onSuccess {
+                                                        generatedInviteToken = it
+                                                        authMessage = "Invitation created. Share this token privately with the invited person."
+                                                    }
+                                                    .onFailure { authMessage = it.message ?: "Invite could not be created." }
+                                                authBusy = false
+                                            }
+                                        }
+                                    ) { Text("Create invitation") }
+                                    if (generatedInviteToken.isNotBlank()) {
+                                        OutlinedTextField(
+                                            value = generatedInviteToken,
+                                            onValueChange = {},
+                                            readOnly = true,
+                                            label = { Text("One-time invitation token") },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    HorizontalDivider()
+                                    Text("Privacy and alert preferences", style = MaterialTheme.typography.titleMedium)
+                                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Share my live location")
+                                            Text("Off by default. Only enable when you choose.", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        Switch(checked = shareLocation, onCheckedChange = { enabled ->
+                                            shareLocation = enabled
+                                            scope.launch {
+                                                runCatching { auth.updateConsent(enabled, sosAlerts) }
+                                                    .onFailure { authMessage = it.message ?: "Could not save privacy settings." }
+                                            }
+                                        })
+                                    }
+                                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) { Text("Receive family SOS alerts") }
+                                        Switch(checked = sosAlerts, onCheckedChange = { enabled ->
+                                            sosAlerts = enabled
+                                            scope.launch {
+                                                runCatching { auth.updateConsent(shareLocation, enabled) }
+                                                    .onFailure { authMessage = it.message ?: "Could not save alert settings." }
+                                            }
+                                        })
+                                    }
                                 }
                                 if (authMessage.isNotBlank()) Text(authMessage, style = MaterialTheme.typography.bodySmall)
                                 Text(
