@@ -168,7 +168,7 @@ app.post("/v1/workspaces/:workspaceId/incidents/auto-voice-trigger", auth, requi
   if (!parsed.success) return res.status(400).json({ error:"invalid_trigger_payload" });
   const {reason,confidence,lat,lon,corroborating_signals,immediate_dispatch} = parsed.data;
   // Unknown speaker alone must never trigger an external dispatch.
-  const dispatch = immediate_dispatch || corroborating_signals.length >= 2;
+  const dispatch = corroborating_signals.length >= 2 || (reason === "distress_voice" && immediate_dispatch);
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
