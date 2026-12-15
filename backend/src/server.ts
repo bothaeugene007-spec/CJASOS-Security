@@ -180,7 +180,10 @@ app.post("/v1/workspaces/:workspaceId/incidents/auto-voice-trigger", auth, requi
       incidentId = created.rows[0].id;
     }
     await client.query("INSERT INTO dispatch_outbox(workspace_id,incident_id,event_type,payload) VALUES($1,$2,'circle_notify',$3)",[req.params.workspaceId,incidentId,{reason,confidence,corroborating_signals,location:lat === undefined ? null : {lat,lon}}]);
-    if (dispatch) await client.query("UPDATE safety_incidents SET state='dispatch_requested',escalation_tier=2,updated_at=now() WHERE id=$1",[incidentId]);
+    if (dispatch) {
+      await client.query("UPDATE safety_incidents SET state='dispatch_requested',escalation_tier=2,updated_at=now() WHERE id=$1",[incidentId]);
+      await client.query("INSERT INTO dispatch_outbox(workspace_id,incident_id,event_type,payload) VALUES($1,$2,'external_dispatch_webhook',$3)",[req.params.workspaceId,incidentId,{reason,confidence,corroborating_signals,location:lat === undefined ? null : {lat,lon}}]);
+    }
     await client.query("COMMIT");
     res.status(202).json({ incident_id:incidentId,state:dispatch ? "dispatch_requested" : "countdown",external_dispatch_queued:false,note:"Circle notification queued. Security-provider dispatch is not enabled until a verified provider is configured." });
   } catch(e) { await client.query("ROLLBACK"); next(e); } finally { client.release(); }
@@ -241,7 +244,8 @@ app.post("/v1/workspaces/:workspaceId/incidents/:incidentId/confirm", auth, requ
     );
     if (!updated.rowCount) return res.status(404).json({ error:"incident_not_found_or_not_confirmable" });
     await pool.query("INSERT INTO dispatch_outbox(workspace_id,incident_id,event_type,payload) VALUES($1,$2,'circle_notify',$3)",[req.params.workspaceId,req.params.incidentId,{event:"user_confirmed_threat",confirmed_by:req.userId}]);
-    res.json({ incident:updated.rows[0],external_dispatch_queued:false,note:"Threat confirmed. Trusted-circle notification queued; security-provider dispatch still requires a verified configured integration." });
+    await pool.query("INSERT INTO dispatch_outbox(workspace_id,incident_id,event_type,payload) VALUES($1,$2,'external_dispatch_webhook',$3)",[req.params.workspaceId,req.params.incidentId,{event:"user_confirmed_threat",confirmed_by:req.userId}]);
+    res.json({ incident:updated.rows[0],external_dispatch_queued:true,note:"Dispatch request queued. Actual delivery requires a verified provider endpoint and worker credentials." });
   } catch(e) { next(e); }
 });
 app.post("/v1/workspaces/:workspaceId/incidents/:incidentId/cancel", auth, requireMember, async (req: AuthedRequest,res,next) => {
