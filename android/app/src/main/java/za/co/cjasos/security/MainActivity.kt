@@ -105,9 +105,10 @@ class MainActivity : ComponentActivity() {
                                         onClick = {
                                             authBusy = true
                                             scope.launch {
+                                                if (workspaceId != null) runCatching { auth.setGuardMode(false) }
                                                 runCatching { auth.logout(apiUrl) }
                                                 signedIn = false
-                                                if (armed) stopService(Intent(this@MainActivity, GuardModeService::class.java))
+                                                stopService(Intent(this@MainActivity, GuardModeService::class.java))
                                                 armed = false
                                                 workspaceId = null
                                                 authBusy = false
