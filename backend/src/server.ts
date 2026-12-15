@@ -1,0 +1,147 @@
+import "dotenv/config";
+import express, { Request, Response, NextFunction } from "express";
+import helmet from "helmet";
+import cors from "cors";
+import jwt from "jsonwebtoken";
+import { Pool } from "pg";
+import { randomBytes, scrypt as scryptCb, timingSafeEqual, createHash } from "node:crypto";
+import { promisify } from "node:util";
+import { z } from "zod";
+
+const scrypt = promisify(scryptCb);
+const app = express();
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: true } : undefined });
+const port = Number(process.env.PORT || 8080);
+const accessSecret = process.env.JWT_ACCESS_SECRET;
+const refreshSecret = process.env.JWT_REFRESH_SECRET;
+if (!accessSecret || accessSecret.length < 32 || !refreshSecret || refreshSecret.length < 32) {
+  throw new Error("JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must each be at least 32 characters.");
+}
+app.disable("x-powered-by");
+app.use(helmet());
+app.use(cors({ origin: (process.env.CORS_ORIGIN || "").split(",").filter(Boolean), credentials: true }));
+app.use(express.json({ limit: "256kb" }));
+
+type AuthedRequest = Request & { userId?: string };
+const hash = (v: string) => createHash("sha256").update(v).digest("hex");
+async function passwordHash(password: string) {
+  const salt = randomBytes(16).toString("hex");
+  const derived = (await scrypt(password, salt, 64)) as Buffer;
+  return `scrypt$${salt}$${derived.toString("hex")}`;
+}
+async function verifyPassword(password: string, stored: string) {
+  const [scheme, salt, digest] = stored.split("$");
+  if (scheme !== "scrypt" || !salt || !digest) return false;
+  const actual = (await scrypt(password, salt, 64)) as Buffer;
+  const expected = Buffer.from(digest, "hex");
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+function issueAccess(userId: string) {
+  return jwt.sign({ sub: userId }, accessSecret!, { expiresIn: Number(process.env.ACCESS_TOKEN_TTL_SECONDS || 900) });
+}
+function auth(req: AuthedRequest, res: Response, next: NextFunction) {
+  const token = req.headers.authorization?.replace(/^Bearer\s+/i, "");
+  if (!token) return res.status(401).json({ error: "unauthorized" });
+  try {
+    const claims = jwt.verify(token, accessSecret!) as jwt.JwtPayload;
+    if (!claims.sub) return res.status(401).json({ error: "unauthorized" });
+    req.userId = claims.sub;
+    next();
+  } catch { return res.status(401).json({ error: "unauthorized" }); }
+}
+async function requireMember(req: AuthedRequest, res: Response, next: NextFunction) {
+  try {
+    const found = await pool.query("SELECT 1 FROM workspace_members WHERE workspace_id=$1 AND user_id=$2", [req.params.workspaceId, req.userId]);
+    if (!found.rowCount) return res.status(403).json({ error: "workspace_access_denied" });
+    next();
+  } catch (e) { next(e); }
+}
+app.get("/health", async (_req, res) => {
+  try { await pool.query("SELECT 1"); res.json({ status: "ok", database: "connected" }); }
+  catch { res.status(503).json({ status: "degraded", database: "unavailable" }); }
+});
+
+const credentials = z.object({ email: z.string().email().max(254), password: z.string().min(12).max(128), display_name: z.string().min(1).max(100).optional() });
+app.post("/v1/auth/register", async (req, res, next) => {
+  try {
+    const input = credentials.parse(req.body);
+    const stored = await passwordHash(input.password);
+    const created = await pool.query("INSERT INTO users(email,display_name,password_hash) VALUES(lower($1),$2,$3) RETURNING id,email,display_name", [input.email,input.display_name || input.email,stored]);
+    const user = created.rows[0];
+    res.status(201).json({ user, access_token: issueAccess(user.id), token_type: "Bearer" });
+  } catch (e: any) { if (e?.code === "23505") return res.status(409).json({ error: "email_already_registered" }); next(e); }
+});
+app.post("/v1/auth/login", async (req, res, next) => {
+  try {
+    const input = z.object({ email: z.string().email(), password: z.string().min(1) }).parse(req.body);
+    const found = await pool.query("SELECT id,email,display_name,password_hash FROM users WHERE email=lower($1)", [input.email]);
+    const user = found.rows[0];
+    if (!user?.password_hash || !(await verifyPassword(input.password,user.password_hash))) return res.status(401).json({ error: "invalid_credentials" });
+    const raw = randomBytes(48).toString("base64url");
+    const familyId = randomBytes(16).toString("hex");
+    const days = Number(process.env.REFRESH_TOKEN_TTL_DAYS || 30);
+    await pool.query("INSERT INTO refresh_tokens(family_id,user_id,token_hash,expires_at) VALUES($1,$2,$3,now()+($4||' days')::interval)", [familyId,user.id,hash(raw),days]);
+    res.json({ user: { id:user.id,email:user.email,display_name:user.display_name }, access_token: issueAccess(user.id), refresh_token: raw, token_type:"Bearer" });
+  } catch (e) { next(e); }
+});
+app.post("/v1/auth/refresh", async (req, res, next) => {
+  const token = z.object({ refresh_token: z.string().min(20) }).safeParse(req.body?.refresh_token ? req.body : {});
+  if (!token.success) return res.status(400).json({ error:"invalid_refresh_request" });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const current = await client.query("SELECT * FROM refresh_tokens WHERE token_hash=$1 FOR UPDATE", [hash(token.data.refresh_token)]);
+    const row = current.rows[0];
+    if (!row || row.revoked_at || row.expires_at < new Date() || row.used_at) {
+      if (row?.family_id) await client.query("UPDATE refresh_tokens SET revoked_at=now() WHERE family_id=$1 AND revoked_at IS NULL", [row.family_id]);
+      await client.query("COMMIT");
+      return res.status(401).json({ error:"session_expired_or_revoked" });
+    }
+    const nextRaw = randomBytes(48).toString("base64url");
+    const inserted = await client.query("INSERT INTO refresh_tokens(family_id,user_id,token_hash,expires_at) VALUES($1,$2,$3,now()+($4||' days')::interval) RETURNING id", [row.family_id,row.user_id,hash(nextRaw),Number(process.env.REFRESH_TOKEN_TTL_DAYS || 30)]);
+    await client.query("UPDATE refresh_tokens SET used_at=now(),replaced_by_id=$2 WHERE id=$1", [row.id,inserted.rows[0].id]);
+    await client.query("COMMIT");
+    res.json({ access_token:issueAccess(row.user_id),refresh_token:nextRaw,token_type:"Bearer" });
+  } catch (e) { await client.query("ROLLBACK"); next(e); } finally { client.release(); }
+});
+app.post("/v1/workspaces", auth, async (req: AuthedRequest,res,next) => {
+  const parsed = z.object({ name:z.string().min(1).max(120), workspace_type:z.enum(["family","business","household","farm"]) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error:"invalid_workspace" });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const w = await client.query("INSERT INTO workspaces(name,workspace_type,created_by) VALUES($1,$2,$3) RETURNING *",[parsed.data.name,parsed.data.workspace_type,req.userId]);
+    await client.query("INSERT INTO workspace_members(workspace_id,user_id,role) VALUES($1,$2,'owner')",[w.rows[0].id,req.userId]);
+    await client.query("COMMIT"); res.status(201).json({ workspace:w.rows[0] });
+  } catch(e) { await client.query("ROLLBACK"); next(e); } finally { client.release(); }
+});
+app.post("/v1/workspaces/:workspaceId/incidents/auto-voice-trigger", auth, requireMember, async (req: AuthedRequest,res,next) => {
+  const parsed = z.object({ reason:z.enum(["distress_voice","unknown_voice"]), confidence:z.number().min(0).max(1), lat:z.number().min(-90).max(90).optional(), lon:z.number().min(-180).max(180).optional(), corroborating_signals:z.array(z.string().max(64)).max(10).default([]), immediate_dispatch:z.boolean().default(false) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error:"invalid_trigger_payload" });
+  const {reason,confidence,lat,lon,corroborating_signals,immediate_dispatch} = parsed.data;
+  // Unknown speaker alone must never trigger an external dispatch.
+  const confirmed = reason === "distress_voice" && confidence >= 0.9;
+  const dispatch = immediate_dispatch || confirmed || corroborating_signals.length >= 2;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const existing = await client.query("SELECT id,state FROM safety_incidents WHERE workspace_id=$1 AND triggered_by_user=$2 AND state IN ('countdown','active_sos','dispatch_requested') ORDER BY opened_at DESC LIMIT 1 FOR UPDATE",[req.params.workspaceId,req.userId]);
+    let incidentId: string;
+    if (existing.rows[0]) incidentId = existing.rows[0].id;
+    else {
+      const created = await client.query("INSERT INTO safety_incidents(workspace_id,triggered_by_user,trigger_type,state,initial_location,latest_location,escalation_tier) VALUES($1,$2,$3,'active_sos',CASE WHEN $4::float8 IS NULL THEN NULL ELSE ST_SetSRID(ST_MakePoint($5,$4),4326)::geography END,CASE WHEN $4::float8 IS NULL THEN NULL ELSE ST_SetSRID(ST_MakePoint($5,$4),4326)::geography END,1) RETURNING id",[req.params.workspaceId,req.userId,reason,lat ?? null,lon ?? null]);
+      incidentId = created.rows[0].id;
+    }
+    await client.query("INSERT INTO dispatch_outbox(workspace_id,incident_id,event_type,payload) VALUES($1,$2,'circle_notify',$3)",[req.params.workspaceId,incidentId,{reason,confidence,corroborating_signals,location:lat === undefined ? null : {lat,lon}}]);
+    if (dispatch) await client.query("UPDATE safety_incidents SET state='dispatch_requested',escalation_tier=2,updated_at=now() WHERE id=$1",[incidentId]);
+    await client.query("COMMIT");
+    res.status(202).json({ incident_id:incidentId,state:dispatch ? "dispatch_requested" : "active_sos",external_dispatch_queued:false,note:"Circle notification queued. Security-provider dispatch is not enabled until a verified provider is configured." });
+  } catch(e) { await client.query("ROLLBACK"); next(e); } finally { client.release(); }
+});
+app.use((err: unknown,_req:Request,res:Response,_next:NextFunction) => {
+  const message = err instanceof z.ZodError ? "invalid_request" : "internal_error";
+  const status = err instanceof z.ZodError ? 400 : 500;
+  if (status === 500) console.error(err);
+  res.status(status).json({ error:message });
+});
+app.listen(port, () => console.log(`CJASOS API listening on ${port}`));
