@@ -63,8 +63,8 @@ class IncidentLocationService : Service() {
                     )
                     // Consent revocation or a closed incident ends this foreground service.
                     if (status == 403 || status == 404) stopSelf()
-                } catch (_: CancellationException) {
-                    throw
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (_: Exception) {
                     // Keep the foreground service alive and retry on the next GPS fix.
                 } finally {
