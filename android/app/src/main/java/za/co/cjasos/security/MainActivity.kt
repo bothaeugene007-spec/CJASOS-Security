@@ -70,13 +70,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun isLocationServicesEnabled(): Boolean {
+        val manager = getSystemService(android.location.LocationManager::class.java) ?: return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            manager.isLocationEnabled
+        } else {
+            manager.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ||
+                manager.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
+        }
+    }
+
     private fun startIncidentLocationSharing(workspaceId: String, incidentId: String, onDenied: () -> Unit) {
         requestLocationPermission { granted ->
-            if (granted) {
+            if (granted && isLocationServicesEnabled()) {
                 val intent = Intent(this, IncidentLocationService::class.java)
                     .putExtra(IncidentLocationService.EXTRA_WORKSPACE_ID, workspaceId)
                     .putExtra(IncidentLocationService.EXTRA_INCIDENT_ID, incidentId)
-                ContextCompat.startForegroundService(this, intent)
+                // A location FGS can only be started from an eligible foreground state.
+                runCatching { ContextCompat.startForegroundService(this, intent) }
+                    .onFailure { onDenied() }
             } else {
                 onDenied()
             }
@@ -407,7 +419,7 @@ class MainActivity : ComponentActivity() {
                                             authMessage = "SOS incident recorded. Push delivery depends on the live notification worker."
                                             if (shareLocation) {
                                                 startIncidentLocationSharing(currentWorkspaceId, incidentId) {
-                                                    authMessage = "SOS recorded, but location permission was not granted. Family live location is not being sent."
+                                                    authMessage = "SOS recorded, but device location is unavailable or Android blocked the location service. Keep CJASOS open, enable Location, and check the app's location permission."
                                                 }
                                             }
                                         }
