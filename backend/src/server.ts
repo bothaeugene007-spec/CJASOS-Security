@@ -161,8 +161,22 @@ app.patch("/v1/workspaces/:workspaceId/incidents/:incidentId/location", auth, re
   const parsed=z.object({lat:z.number().min(-90).max(90),lon:z.number().min(-180).max(180)}).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({error:"invalid_location"});
   try {
-    const updated=await pool.query("UPDATE safety_incidents SET latest_location=ST_SetSRID(ST_MakePoint($3,$4),4326)::geography,updated_at=now() WHERE id=$1 AND workspace_id=$2 AND state IN ('countdown','active_sos','dispatch_requested') RETURNING id,updated_at",[req.params.incidentId,req.params.workspaceId,parsed.data.lon,parsed.data.lat]);
-    if (!updated.rowCount) return res.status(404).json({error:"active_incident_not_found"});
+    // Consent is checked in the UPDATE itself to prevent a stale client from sending after revocation.
+    const updated=await pool.query(
+      "UPDATE safety_incidents si SET latest_location=ST_SetSRID(ST_MakePoint($3,$4),4326)::geography,updated_at=now() WHERE si.id=$1 AND si.workspace_id=$2 AND si.state IN ('countdown','active_sos','dispatch_requested') AND EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id=si.workspace_id AND wm.user_id=$5 AND wm.live_share_enabled=TRUE AND (wm.share_until IS NULL OR wm.share_until>now())) RETURNING si.id,si.updated_at",
+      [req.params.incidentId,req.params.workspaceId,parsed.data.lon,parsed.data.lat,req.userId]
+    );
+    if (!updated.rowCount) {
+      const consent=await pool.query(
+        "SELECT live_share_enabled,share_until FROM workspace_members WHERE workspace_id=$1 AND user_id=$2",
+        [req.params.workspaceId,req.userId]
+      );
+      const row=consent.rows[0];
+      if (!row?.live_share_enabled || (row.share_until && new Date(row.share_until).getTime() <= Date.now())) {
+        return res.status(403).json({error:"live_location_consent_required"});
+      }
+      return res.status(404).json({error:"active_incident_not_found"});
+    }
     res.json({incident:updated.rows[0]});
   } catch(e) { next(e); }
 });

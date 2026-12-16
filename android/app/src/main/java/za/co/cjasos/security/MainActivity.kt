@@ -23,9 +23,20 @@ import kotlinx.coroutines.launch
 import za.co.cjasos.security.auth.AuthSession
 import za.co.cjasos.security.guard.GuardModeService
 import za.co.cjasos.security.notifications.DeviceTokenRegistrar
+import za.co.cjasos.security.location.IncidentLocationService
 
 class MainActivity : ComponentActivity() {
     private var onArmed: (() -> Unit)? = null
+    private var onLocationPermissionResult: ((Boolean) -> Unit)? = null
+    private val locationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val granted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            results[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            hasLocationPermission()
+        onLocationPermissionResult?.invoke(granted)
+        onLocationPermissionResult = null
+    }
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* The app remains usable if alerts are declined. */ }
@@ -42,6 +53,34 @@ class MainActivity : ComponentActivity() {
             onArmed?.invoke()
         }
         onArmed = null
+    }
+
+    private fun hasLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun requestLocationPermission(onResult: (Boolean) -> Unit) {
+        if (hasLocationPermission()) {
+            onResult(true)
+        } else {
+            onLocationPermissionResult = onResult
+            locationPermissionLauncher.launch(
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+            )
+        }
+    }
+
+    private fun startIncidentLocationSharing(workspaceId: String, incidentId: String, onDenied: () -> Unit) {
+        requestLocationPermission { granted ->
+            if (granted) {
+                val intent = Intent(this, IncidentLocationService::class.java)
+                    .putExtra(IncidentLocationService.EXTRA_WORKSPACE_ID, workspaceId)
+                    .putExtra(IncidentLocationService.EXTRA_INCIDENT_ID, incidentId)
+                ContextCompat.startForegroundService(this, intent)
+            } else {
+                onDenied()
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -67,9 +106,41 @@ class MainActivity : ComponentActivity() {
                 var inviteEmail by remember { mutableStateOf("") }
                 var inviteToken by remember { mutableStateOf("") }
                 var generatedInviteToken by remember { mutableStateOf("") }
-                var shareLocation by remember { mutableStateOf(false) }
+                var shareLocation by remember { mutableStateOf(auth.liveLocationConsentEnabled()) }
+                var locationConsentBusy by remember { mutableStateOf(false) }
                 var sosAlerts by remember { mutableStateOf(true) }
                 var armed by remember { mutableStateOf(false) }
+
+                val applyLocationConsent: (Boolean) -> Unit = { enabled ->
+                    locationConsentBusy = true
+                    if (!enabled) {
+                        // Stop device-side transmission immediately, even if the API is offline.
+                        shareLocation = false
+                        auth.setLocalLiveLocationConsent(false)
+                        stopService(Intent(this@MainActivity, IncidentLocationService::class.java))
+                    }
+                    scope.launch {
+                        runCatching { auth.updateConsent(enabled, sosAlerts) }
+                            .onSuccess {
+                                shareLocation = enabled
+                                authMessage = if (enabled) {
+                                    "Live location consent saved. Location is sent only during an active SOS incident."
+                                } else {
+                                    "Live location sharing is off."
+                                }
+                            }
+                            .onFailure {
+                                if (enabled) {
+                                    shareLocation = false
+                                    auth.setLocalLiveLocationConsent(false)
+                                    authMessage = "Could not save location consent. Sharing remains off."
+                                } else {
+                                    authMessage = "Location sharing stopped on this phone, but the server could not confirm the consent change. Reconnect and retry."
+                                }
+                            }
+                        locationConsentBusy = false
+                    }
+                }
 
                 LaunchedEffect(signedIn) {
                     if (signedIn) {
@@ -105,7 +176,13 @@ class MainActivity : ComponentActivity() {
                                         onClick = {
                                             authBusy = true
                                             scope.launch {
-                                                if (workspaceId != null) runCatching { auth.setGuardMode(false) }
+                                                if (workspaceId != null) {
+                                                    runCatching { auth.setGuardMode(false) }
+                                                    runCatching { auth.updateConsent(false, sosAlerts) }
+                                                }
+                                                stopService(Intent(this@MainActivity, IncidentLocationService::class.java))
+                                                auth.setLocalLiveLocationConsent(false)
+                                                shareLocation = false
                                                 runCatching { auth.logout(apiUrl) }
                                                 signedIn = false
                                                 stopService(Intent(this@MainActivity, GuardModeService::class.java))
@@ -266,11 +343,14 @@ class MainActivity : ComponentActivity() {
                                             Text("Share my live location")
                                             Text("Off by default. Only enable when you choose.", style = MaterialTheme.typography.bodySmall)
                                         }
-                                        Switch(checked = shareLocation, onCheckedChange = { enabled ->
-                                            shareLocation = enabled
-                                            scope.launch {
-                                                runCatching { auth.updateConsent(enabled, sosAlerts) }
-                                                    .onFailure { authMessage = it.message ?: "Could not save privacy settings." }
+                                        Switch(checked = shareLocation, enabled = !locationConsentBusy, onCheckedChange = { enabled ->
+                                            if (enabled) {
+                                                requestLocationPermission { granted ->
+                                                    if (granted) applyLocationConsent(true)
+                                                    else authMessage = "Location permission was declined. Sharing remains off."
+                                                }
+                                            } else {
+                                                applyLocationConsent(false)
                                             }
                                         })
                                     }
@@ -317,12 +397,20 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         Button(
-                            enabled = armed,
+                            enabled = armed && !locationConsentBusy,
                             onClick = {
                                 startService(Intent(this@MainActivity, GuardModeService::class.java).setAction(GuardModeService.ACTION_SOS))
-                                if (signedIn && workspaceId != null) scope.launch {
+                                val currentWorkspaceId = workspaceId
+                                if (signedIn && currentWorkspaceId != null) scope.launch {
                                     runCatching { auth.sendManualSos("Manual SOS from CJASOS Android app") }
-                                        .onSuccess { authMessage = "SOS incident recorded by the server. Push delivery still depends on the live notification worker." }
+                                        .onSuccess { incidentId ->
+                                            authMessage = "SOS incident recorded. Push delivery depends on the live notification worker."
+                                            if (shareLocation) {
+                                                startIncidentLocationSharing(currentWorkspaceId, incidentId) {
+                                                    authMessage = "SOS recorded, but location permission was not granted. Family live location is not being sent."
+                                                }
+                                            }
+                                        }
                                         .onFailure { authMessage = "Local SOS snapshot saved, but server alert failed: " + (it.message ?: "connection error") }
                                 } else {
                                     authMessage = "Local SOS snapshot saved. Sign in and create a family workspace to send a server alert."
@@ -330,7 +418,8 @@ class MainActivity : ComponentActivity() {
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Send SOS + save pre-trigger audio") }
-                        Text("With a signed-in account and family workspace, SOS creates a server incident and queues trusted-circle alerts. Actual delivery requires the live notification worker and Firebase credentials.")
+                        Text("When you enable live-location consent, GPS updates are sent only while an SOS incident is active. Sharing stops when you switch it off or the incident closes.")
+                        Text("SOS notifications still require the live notification worker and Firebase credentials.")
                         Text("South Africa emergency contacts", style = MaterialTheme.typography.titleMedium)
                         OutlinedButton(onClick = { openDialer("10111") }, modifier = Modifier.fillMaxWidth()) { Text("Call police — 10111") }
                         OutlinedButton(onClick = { openDialer("10177") }, modifier = Modifier.fillMaxWidth()) { Text("Call ambulance — 10177") }

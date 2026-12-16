@@ -24,8 +24,9 @@ Base path: `/v1`. All endpoints except registration, login, refresh, health and 
 - `POST /workspaces/:workspaceId/incidents/:incidentId/confirm` — confirms the threat and requests dispatch state.
 - `POST /workspaces/:workspaceId/incidents/:incidentId/cancel` — cancels a pending/active incident.
 - `GET /workspaces/:workspaceId/incidents` — latest 100 incidents.
+- `PATCH /workspaces/:workspaceId/incidents/:incidentId/location` — `{ lat, lon }`; updates an active incident only while the authenticated member has live-location consent enabled and not expired. Returns 403 when consent is off and 404 when the incident is no longer active.
 - `POST /workspaces/:workspaceId/incidents/:incidentId/evidence` — registers already-uploaded private object metadata: `{ media_kind, capture_trigger, storage_uri, sha256_hex, duration_sec }`. The API does not yet issue signed upload URLs or transfer files.
 
 ## Not connected yet
 
-FCM/APNs delivery, SMS, object-storage signed upload URLs, the dispatch outbox worker, verified armed-response webhooks, live GPS updates, ML distress detection and speaker embedding model integration. No automatic police or ambulance dispatch is implemented.
+FCM/APNs delivery, SMS, object-storage signed upload URLs, the dispatch outbox worker, verified armed-response webhooks, ML distress detection and speaker embedding model integration. No automatic police or ambulance dispatch is implemented.

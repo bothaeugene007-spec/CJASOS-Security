@@ -82,7 +82,7 @@ class AuthSession(private val context: Context) : AccessTokenProvider {
     fun hasSession(): Boolean = !readSecret("access_token").isNullOrBlank()
 
     fun clear() {
-        prefs.edit().remove("access_token").remove("refresh_token").remove("api_base_url").remove("workspace_id").apply()
+        prefs.edit().remove("access_token").remove("refresh_token").remove("api_base_url").remove("workspace_id").remove("live_location_consent").apply()
     }
 
     suspend fun createFamilyWorkspace(name: String): String {
@@ -117,7 +117,7 @@ class AuthSession(private val context: Context) : AccessTokenProvider {
             JSONObject().put("note", note).toString()
         )
         if (response.statusCode !in 200..299) throw IllegalStateException("SOS request failed (HTTP " + response.statusCode + ").")
-        return response.body
+        return JSONObject(response.body).getJSONObject("incident").getString("id")
     }
 
     suspend fun registerDeviceToken(token: String): Boolean {
@@ -163,6 +163,22 @@ class AuthSession(private val context: Context) : AccessTokenProvider {
                 .put("sos_alerts_enabled", sosAlertsEnabled).toString()
         )
         if (response.statusCode !in 200..299) throw IllegalStateException("Consent settings failed (HTTP " + response.statusCode + ").")
+        setLocalLiveLocationConsent(liveShareEnabled)
+    }
+
+    fun liveLocationConsentEnabled(): Boolean = prefs.getBoolean("live_location_consent", false)
+
+    fun setLocalLiveLocationConsent(enabled: Boolean) {
+        prefs.edit().putBoolean("live_location_consent", enabled).apply()
+    }
+
+    suspend fun updateIncidentLocation(workspaceId: String, incidentId: String, latitude: Double, longitude: Double): Int {
+        val response = AuthorizedRequestExecutor(this).execute(
+            "PATCH",
+            apiBaseUrl() + "/v1/workspaces/" + workspaceId + "/incidents/" + incidentId + "/location",
+            JSONObject().put("lat", latitude).put("lon", longitude).toString()
+        )
+        return response.statusCode
     }
 
     fun saveApiBaseUrl(value: String) {

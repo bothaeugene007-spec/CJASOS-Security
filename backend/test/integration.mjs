@@ -116,6 +116,34 @@ try {
   });
   assert.equal(sos.status, 202, "manual SOS should be accepted");
   assert.equal(sos.body.notifications_queued, true);
+  const incidentId = sos.body.incident.id;
+
+  const locationWithoutConsent = await api(`/v1/workspaces/${workspaceId}/incidents/${incidentId}/location`, {
+    method: "PATCH", token: ownerToken, body: { lat: -25.7461, lon: 28.1881 }
+  });
+  assert.equal(locationWithoutConsent.status, 403, "GPS updates must be blocked without explicit consent");
+
+  const locationConsent = await api(`/v1/workspaces/${workspaceId}/consent`, {
+    method: "PATCH", token: ownerToken,
+    body: { live_share_enabled: true, share_until: null, sos_alerts_enabled: true }
+  });
+  assert.equal(locationConsent.status, 200);
+  assert.equal(locationConsent.body.live_share_enabled, true);
+
+  const locationUpdate = await api(`/v1/workspaces/${workspaceId}/incidents/${incidentId}/location`, {
+    method: "PATCH", token: ownerToken, body: { lat: -25.7461, lon: 28.1881 }
+  });
+  assert.equal(locationUpdate.status, 200, "consented member should update active incident location");
+
+  const locationRevoked = await api(`/v1/workspaces/${workspaceId}/consent`, {
+    method: "PATCH", token: ownerToken,
+    body: { live_share_enabled: false, share_until: null, sos_alerts_enabled: true }
+  });
+  assert.equal(locationRevoked.status, 200);
+  const locationAfterRevocation = await api(`/v1/workspaces/${workspaceId}/incidents/${incidentId}/location`, {
+    method: "PATCH", token: ownerToken, body: { lat: -25.7461, lon: 28.1881 }
+  });
+  assert.equal(locationAfterRevocation.status, 403, "GPS updates must stop immediately after consent is revoked");
 
   const autoVoice = await api(`/v1/workspaces/${workspaceId}/incidents/auto-voice-trigger`, {
     method: "POST", token: ownerToken,
