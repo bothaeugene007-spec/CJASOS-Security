@@ -29,6 +29,7 @@ jobs:
           test -n "$CJASOS_UPLOAD_KEY_PASSWORD" || { echo "::error::Missing ANDROID_UPLOAD_KEY_PASSWORD repository secret"; exit 1; }
           printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/cjasos-upload-key.jks"
           test -s "$RUNNER_TEMP/cjasos-upload-key.jks"
+          keytool -list -keystore "$RUNNER_TEMP/cjasos-upload-key.jks" -storepass "$CJASOS_UPLOAD_STORE_PASSWORD" -alias "$CJASOS_UPLOAD_KEY_ALIAS" >/dev/null
           echo "CJASOS_UPLOAD_STORE_FILE=$RUNNER_TEMP/cjasos-upload-key.jks" >> "$GITHUB_ENV"
 
       - uses: actions/setup-java@v4
