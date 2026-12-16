@@ -96,7 +96,10 @@ async function processOne(): Promise<boolean> {
       );
       const incident = await pool.query("SELECT id,trigger_type,state FROM safety_incidents WHERE id=$1",[claimed.incident_id]);
       const tokens = members.rows.map((r:any)=>r.token as string);
-      if (tokens.length) {
+      if (!tokens.length) {
+        throw new Error("No active, opted-in device tokens exist for this workspace; SOS alert was not delivered.");
+      }
+      {
         const result = await admin.messaging().sendEachForMulticast({
           tokens,
           notification:{title:"CJASOS safety alert",body:`Safety incident: ${incident.rows[0]?.trigger_type || "SOS"}`},
