@@ -133,7 +133,17 @@ try {
   const locationUpdate = await api(`/v1/workspaces/${workspaceId}/incidents/${incidentId}/location`, {
     method: "PATCH", token: ownerToken, body: { lat: -25.7461, lon: 28.1881 }
   });
-  assert.equal(locationUpdate.status, 200, "consented member should update active incident location");
+  assert.equal(locationUpdate.status, 200, "consented incident owner should update active incident location");
+
+  const memberLocationConsent = await api(`/v1/workspaces/${workspaceId}/consent`, {
+    method: "PATCH", token: memberToken,
+    body: { live_share_enabled: true, share_until: null, sos_alerts_enabled: true }
+  });
+  assert.equal(memberLocationConsent.status, 200);
+  const memberCannotOverwrite = await api(`/v1/workspaces/${workspaceId}/incidents/${incidentId}/location`, {
+    method: "PATCH", token: memberToken, body: { lat: -26.2041, lon: 28.0473 }
+  });
+  assert.equal(memberCannotOverwrite.status, 404, "members must not overwrite another user's incident location");
 
   const locationRevoked = await api(`/v1/workspaces/${workspaceId}/consent`, {
     method: "PATCH", token: ownerToken,
@@ -144,6 +154,14 @@ try {
     method: "PATCH", token: ownerToken, body: { lat: -25.7461, lon: 28.1881 }
   });
   assert.equal(locationAfterRevocation.status, 403, "GPS updates must stop immediately after consent is revoked");
+  const incidentsAfterRevocation = await api(`/v1/workspaces/${workspaceId}/incidents`, { token: ownerToken });
+  const revokedIncident = incidentsAfterRevocation.body.incidents.find(item => item.id === incidentId);
+  assert.equal(revokedIncident.latitude, null, "revoked location must no longer be visible in incident listings");
+  assert.equal(revokedIncident.longitude, null, "revoked location must no longer be visible in incident listings");
+  await api(`/v1/workspaces/${workspaceId}/consent`, {
+    method: "PATCH", token: memberToken,
+    body: { live_share_enabled: false, share_until: null, sos_alerts_enabled: true }
+  });
 
   const autoVoice = await api(`/v1/workspaces/${workspaceId}/incidents/auto-voice-trigger`, {
     method: "POST", token: ownerToken,

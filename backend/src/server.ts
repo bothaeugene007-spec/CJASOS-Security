@@ -163,7 +163,7 @@ app.patch("/v1/workspaces/:workspaceId/incidents/:incidentId/location", auth, re
   try {
     // Consent is checked in the UPDATE itself to prevent a stale client from sending after revocation.
     const updated=await pool.query(
-      "UPDATE safety_incidents si SET latest_location=ST_SetSRID(ST_MakePoint($3,$4),4326)::geography,updated_at=now() WHERE si.id=$1 AND si.workspace_id=$2 AND si.state IN ('countdown','active_sos','dispatch_requested') AND EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id=si.workspace_id AND wm.user_id=$5 AND wm.live_share_enabled=TRUE AND (wm.share_until IS NULL OR wm.share_until>now())) RETURNING si.id,si.updated_at",
+      "UPDATE safety_incidents si SET latest_location=ST_SetSRID(ST_MakePoint($3,$4),4326)::geography,updated_at=now() WHERE si.id=$1 AND si.workspace_id=$2 AND si.state IN ('countdown','active_sos','dispatch_requested') AND si.triggered_by_user=$5 AND EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id=si.workspace_id AND wm.user_id=$5 AND wm.live_share_enabled=TRUE AND (wm.share_until IS NULL OR wm.share_until>now())) RETURNING si.id,si.updated_at",
       [req.params.incidentId,req.params.workspaceId,parsed.data.lon,parsed.data.lat,req.userId]
     );
     if (!updated.rowCount) {
@@ -206,7 +206,7 @@ app.delete("/v1/devices/tokens", auth, async (req: AuthedRequest,res,next) => {
 app.get("/v1/workspaces/:workspaceId/incidents", auth, requireMember, async (req: AuthedRequest,res,next) => {
   try {
     const result = await pool.query(
-      "SELECT id,trigger_type,state,escalation_tier,opened_at,updated_at,resolved_at,ST_Y(latest_location::geometry) AS latitude,ST_X(latest_location::geometry) AS longitude FROM safety_incidents WHERE workspace_id=$1 ORDER BY opened_at DESC LIMIT 100",
+      "SELECT si.id,si.trigger_type,si.state,si.escalation_tier,si.opened_at,si.updated_at,si.resolved_at,CASE WHEN wm.live_share_enabled=TRUE AND (wm.share_until IS NULL OR wm.share_until>now()) THEN ST_Y(si.latest_location::geometry) ELSE NULL END AS latitude,CASE WHEN wm.live_share_enabled=TRUE AND (wm.share_until IS NULL OR wm.share_until>now()) THEN ST_X(si.latest_location::geometry) ELSE NULL END AS longitude FROM safety_incidents si LEFT JOIN workspace_members wm ON wm.workspace_id=si.workspace_id AND wm.user_id=si.triggered_by_user WHERE si.workspace_id=$1 ORDER BY si.opened_at DESC LIMIT 100",
       [req.params.workspaceId]
     );
     res.json({ incidents:result.rows });
